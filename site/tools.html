@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>27 MCP Tools — Roshi's Recorder MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Complete MCP 2.x Tool Reference</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="workflows.html">Field &amp; Evidence Workflows</a>
+        <a href="tools.html" aria-current="page">27 MCP Tools</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>All 27 MCP Tools</h1>
+    <p class="lead">Filter tools by keyword, category, or capability.</p>
+    <input id="tool-filter" class="filter-input" type="search" placeholder="Filter tools (e.g. watch, clip, privacy, sync, share)...">
+
+    <table>
+      <thead>
+        <tr><th>Tool</th><th>Category</th><th>Purpose</th></tr>
+      </thead>
+      <tbody>
+        <tr data-tool-row><td><code>recorder_doctor</code></td><td>Auth &amp; Health</td><td>Inspect browser, Playwright, FFmpeg, accounts, local vault, privacy lock, watcher &amp; transcription bridge.</td></tr>
+        <tr data-tool-row><td><code>list_accounts</code></td><td>Auth &amp; Health</td><td>List configured Google Recorder accounts (zero cookie exposure).</td></tr>
+        <tr data-tool-row><td><code>connect_account</code></td><td>Auth &amp; Health</td><td>Sign into <code>recorder.google.com</code> once in an isolated Chrome/Edge profile or import session cookies.</td></tr>
+        <tr data-tool-row><td><code>refresh_account_session</code></td><td>Auth &amp; Health</td><td>Verify via <code>/clientconfig</code> or silently refresh cookies headlessly.</td></tr>
+        <tr data-tool-row><td><code>list_recordings</code></td><td>Browse &amp; Search</td><td>List cloud or local vault recordings with favorites, labels, date ranges, and pagination.</td></tr>
+        <tr data-tool-row><td><code>get_recording</code></td><td>Browse &amp; Search</td><td>Full metadata, speakers, labels, share state, audio URL, local SHA-256 hash &amp; linked transcription job.</td></tr>
+        <tr data-tool-row><td><code>get_transcript</code></td><td>Browse &amp; Search</td><td>Speaker-diarized transcript in <code>structured</code>, <code>markdown</code>, <code>text</code>, <code>srt</code>, <code>vtt</code>, or <code>words</code>.</td></tr>
+        <tr data-tool-row><td><code>get_audio_tags</code></td><td>Browse &amp; Search</td><td>Sound-event timeline (<code>SPEECH</code>, <code>MUSIC</code>, <code>LAUGHTER</code>, <code>TELEPHONE</code>, etc.) &amp; optional waveform peaks.</td></tr>
+        <tr data-tool-row><td><code>search_recordings</code></td><td>Browse &amp; Search</td><td>Search across instant local SQLite FTS5 vault (regex, speaker, &plusmn;N context) and/or live Google Recorder cloud.</td></tr>
+        <tr data-tool-row><td><code>search_in_recording</code></td><td>Browse &amp; Search</td><td>Find exact timestamped hits inside a single recording ready for clipping or listening.</td></tr>
+        <tr data-tool-row><td><code>download_recording</code></td><td>Sync &amp; Vault</td><td>Atomically download <code>.m4a</code> + transcript JSON/TXT/MD/SRT + audio tags + SHA-256 manifest.</td></tr>
+        <tr data-tool-row><td><code>sync_recordings</code></td><td>Sync &amp; Vault</td><td>Crash-safe incremental sync across one or all accounts with non-destructive remote deletion tracking.</td></tr>
+        <tr data-tool-row><td><code>import_local_recording</code></td><td>Sync &amp; Vault</td><td>Import external audio from any device into the unified local vault with SHA-256 hashing &amp; FTS5 indexing.</td></tr>
+        <tr data-tool-row><td><code>transcribe_recording</code></td><td>Sync &amp; Vault</td><td>Hand off vaulted audio directly to local GPU <code>roshi-transcription-mcp</code> (<code>fast</code>/<code>dual</code>/<code>court</code>).</td></tr>
+        <tr data-tool-row><td><code>play_recording</code></td><td>Playback &amp; Clips</td><td>Auto-download if needed and play full recording in the OS audio player.</td></tr>
+        <tr data-tool-row><td><code>listen_to_section</code></td><td>Playback &amp; Clips</td><td>Cut &amp; play any timestamp, speaker turn, or spoken phrase alongside its transcript excerpt.</td></tr>
+        <tr data-tool-row><td><code>extract_audio_clip</code></td><td>Playback &amp; Clips</td><td>Cut lossless/MP3/WAV/M4A evidence or review clips with optional <code>dynaudnorm</code> loudness boost.</td></tr>
+        <tr data-tool-row><td><code>rename_recording</code></td><td>Cloud Organize</td><td>Rename a recording on <code>recorder.google.com</code> and sync the new title locally.</td></tr>
+        <tr data-tool-row><td><code>manage_labels</code></td><td>Cloud Organize</td><td>List labels, toggle cloud favorites/labels, or add local vault tags &amp; investigation notes.</td></tr>
+        <tr data-tool-row><td><code>rename_speaker</code></td><td>Cloud Organize</td><td>Rename diarized speaker labels directly inside Google Recorder (<code>EditingService/RenameSpeaker</code>).</td></tr>
+        <tr data-tool-row><td><code>manage_sharing</code></td><td>Cloud Organize</td><td>Inspect share state or change visibility (<code>dry_run=True</code> default safeguard).</td></tr>
+        <tr data-tool-row><td><code>delete_recording</code></td><td>Cloud Organize</td><td>Delete from cloud with <code>dry_run=True</code> and <code>backup_before_delete=True</code> safeguards.</td></tr>
+        <tr data-tool-row><td><code>get_privacy_policy</code></td><td>Privacy Policy</td><td>Inspect ignore lists, PII/custom redaction rules, and CLI-only lock state.</td></tr>
+        <tr data-tool-row><td><code>manage_ignore_list</code></td><td>Privacy Policy</td><td>Block specific accounts, recording IDs, titles, labels, keywords, or regexes from all tools.</td></tr>
+        <tr data-tool-row><td><code>manage_redaction_rules</code></td><td>Privacy Policy</td><td>Configure PII presets (<code>ssn</code>, <code>credit_card</code>, <code>email</code>, <code>phone</code>, <code>secrets</code>, <code>bank_account</code>, <code>ipv4</code>) &amp; custom terms.</td></tr>
+        <tr data-tool-row><td><code>manage_watch_rules</code></td><td>Watch &amp; Triggers</td><td>Create/list/toggle/delete rules for added/updated/removed/matched recordings &rarr; sync, transcribe, task, or command.</td></tr>
+        <tr data-tool-row><td><code>manage_recorder_watcher</code></td><td>Watch &amp; Triggers</td><td>Run one-shot change checks (for <code>/schedule</code> or cron) or control the live background polling daemon.</td></tr>
+      </tbody>
+    </table>
+  </main>
+
+  <footer>
+    MIT License &middot; Roshi's Recorder MCP
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

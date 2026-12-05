@@ -1,0 +1,20 @@
+{
+  "name": "roshi-recorder-mcp-marketplace",
+  "interface": {
+    "displayName": "Roshi's Recorder MCP"
+  },
+  "plugins": [
+    {
+      "name": "roshi-recorder-mcp",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

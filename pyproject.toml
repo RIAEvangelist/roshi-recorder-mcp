@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roshi-recorder-mcp"
+version = "0.1.0"
+description = "Roshi's Recorder MCP — Google Recorder (recorder.google.com) & Local Audio Vault MCP server, Antigravity/Claude/Codex plugin, and CLI with direct RPC search, playback & section clipping, crash-safe SHA-256 sync, deletion preservation, privacy policies, watch triggers, and local GPU transcription handoff."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "RIAEvangelist (Roshi)" },
+]
+keywords = [
+    "google-recorder",
+    "pixel-recorder",
+    "recorder",
+    "audio",
+    "transcription",
+    "voice-notes",
+    "evidence",
+    "chain-of-custody",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "antigravity",
+    "claude",
+    "codex",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Legal Industry",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = [
+    "mcp>=2.0.0",
+    "httpx>=0.27.0",
+    "playwright>=1.48.0",
+    "imageio-ffmpeg>=0.5.1",
+]
+
+[project.urls]
+Homepage = "https://riaevangelist.github.io/roshi-recorder-mcp/"
+Documentation = "https://riaevangelist.github.io/roshi-recorder-mcp/"
+Repository = "https://github.com/RIAEvangelist/roshi-recorder-mcp"
+Issues = "https://github.com/RIAEvangelist/roshi-recorder-mcp/issues"
+
+[project.scripts]
+roshi-recorder-mcp = "recorder_mcp.server:main"
+roshi-recorder-cli = "recorder_mcp.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["recorder_mcp*"]

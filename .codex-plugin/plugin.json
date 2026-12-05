@@ -1,0 +1,50 @@
+{
+  "name": "roshi-recorder-mcp",
+  "version": "0.1.0",
+  "description": "Google Recorder (recorder.google.com) & local SHA-256 audio vault MCP server and workflow skill: search transcripts, play or clip any section, bulk sync across accounts, watch for new/removed recordings with automated triggers, and hand off audio to local GPU transcription.",
+  "author": {
+    "name": "RIAEvangelist (Brandon Nozaki Miller)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "homepage": "https://riaevangelist.github.io/roshi-recorder-mcp/",
+  "repository": "https://github.com/RIAEvangelist/roshi-recorder-mcp",
+  "license": "MIT",
+  "keywords": [
+    "google-recorder",
+    "pixel-recorder",
+    "voice-notes",
+    "audio-vault",
+    "chain-of-custody",
+    "watch-triggers",
+    "mcp",
+    "local-first"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Roshi's Recorder MCP",
+    "shortDescription": "Google Recorder & SHA-256 local audio vault: search, play, clip, sync & watch",
+    "longDescription": "Connect any AI assistant to Google Recorder (recorder.google.com) and a crash-safe, SHA-256 verified local audio vault. Search transcripts and audio tags across multiple accounts, play or clip exact spoken sections, incrementally sync with non-destructive deletion preservation, watch for added/updated/removed recordings to trigger tasks or GPU transcription, and import external audio from any device.",
+    "developerName": "RIAEvangelist (Roshi)",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Connect my Google Recorder account and sync all recordings into my searchable local vault.",
+      "Search my Google Recorder transcripts for a keyword and play that exact section with surrounding context.",
+      "Set up a watch rule to auto-sync new field recordings, transcribe them locally, and alert if any recording is removed."
+    ],
+    "websiteURL": "https://riaevangelist.github.io/roshi-recorder-mcp/",
+    "termsOfServiceURL": "https://github.com/RIAEvangelist/roshi-recorder-mcp/blob/main/LICENSE",
+    "brandColor": "#0E7490",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png",
+    "screenshots": [
+      "./assets/roshi-recorder-mcp-header.png"
+    ],
+    "supportURL": "https://github.com/RIAEvangelist/roshi-recorder-mcp/issues"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "roshi-recorder-mcp-marketplace",
+  "owner": {
+    "name": "RIAEvangelist (Roshi)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "metadata": {
+    "description": "Official plugin marketplace for Roshi's Recorder MCP — Google Recorder (recorder.google.com) & local SHA-256 audio vault MCP server with search, playback, clipping, sync, watch automation, privacy controls, and Nemotron transcription handoff.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "roshi-recorder-mcp",
+      "description": "Manage, search, play, clip, sync, watch, and archive Google Recorder recordings and local audio vaults across devices.",
+      "version": "0.1.0",
+      "source": "./"
+    }
+  ]
+}

@@ -1,0 +1,340 @@
+"""Standalone CLI for Roshi's Recorder MCP (`roshi-recorder-cli` / `recorder-tool.ps1`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from . import server as srv
+
+
+def _emit(data: Any) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="roshi-recorder-cli",
+        description="Roshi's Recorder MCP standalone CLI — manage, search, sync, clip, play & watch Google Recorder.",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor", help="Inspect runtime, browser, FFmpeg, accounts, and vault health.")
+
+    # auth
+    p_auth = sub.add_parser("auth", help="Connect, list, or refresh Google Recorder accounts.")
+    auth_sub = p_auth.add_subparsers(dest="auth_cmd", required=True)
+    p_login = auth_sub.add_parser("login", help="Sign into recorder.google.com in a persistent Chrome/Edge profile.")
+    p_login.add_argument("--alias", default=None)
+    p_login.add_argument("--authuser", type=int, default=0)
+    p_login.add_argument("--headless", action="store_true")
+    p_login.add_argument("--timeout", type=int, default=180)
+
+    p_imp_c = auth_sub.add_parser("import-cookies", help="Import cookies from a file or stdin.")
+    p_imp_c.add_argument("cookie_file", help="Path to JSON cookies or raw Cookie header file (or '-' for stdin).")
+    p_imp_c.add_argument("--alias", default=None)
+    p_imp_c.add_argument("--authuser", type=int, default=0)
+
+    auth_sub.add_parser("list", help="List connected accounts.")
+    p_ref = auth_sub.add_parser("refresh", help="Verify or silently refresh an account session.")
+    p_ref.add_argument("--account", default=None)
+    p_ref.add_argument("--force", action="store_true")
+
+    # list
+    p_list = sub.add_parser("list", help="List recordings from cloud or local vault.")
+    p_list.add_argument("--account", default=None)
+    p_list.add_argument("--source", default="auto", choices=["auto", "cloud", "vault"])
+    p_list.add_argument("--favorites", action="store_true")
+    p_list.add_argument("--label", default=None)
+    p_list.add_argument("--since", default=None)
+    p_list.add_argument("--until", default=None)
+    p_list.add_argument("--limit", type=int, default=50)
+
+    # get / transcript
+    p_get = sub.add_parser("get", help="Get full recording metadata.")
+    p_get.add_argument("recording_id")
+    p_get.add_argument("--account", default=None)
+    p_get.add_argument("--source", default="auto", choices=["auto", "cloud", "vault"])
+
+    p_tr = sub.add_parser("transcript", help="Fetch a recording transcript.")
+    p_tr.add_argument("recording_id")
+    p_tr.add_argument("--account", default=None)
+    p_tr.add_argument("--format", default="markdown", choices=["structured", "markdown", "text", "srt", "vtt", "words"])
+
+    # search
+    p_search = sub.add_parser("search", help="Search recordings & transcripts.")
+    p_search.add_argument("query")
+    p_search.add_argument("--account", default=None)
+    p_search.add_argument("--source", default="both", choices=["vault", "cloud", "both"])
+    p_search.add_argument("--regex", action="store_true")
+    p_search.add_argument("--speaker", default=None)
+    p_search.add_argument("--since", default=None)
+    p_search.add_argument("--until", default=None)
+    p_search.add_argument("--limit", type=int, default=25)
+
+    # download & sync
+    p_dl = sub.add_parser("download", help="Download a single recording + transcript into the local vault.")
+    p_dl.add_argument("recording_id")
+    p_dl.add_argument("--account", default=None)
+    p_dl.add_argument("--force", action="store_true")
+
+    p_sync = sub.add_parser("sync", help="Incrementally sync one or all Google Recorder accounts.")
+    p_sync.add_argument("--account", default=None)
+    p_sync.add_argument("--all", action="store_true", dest="all_accounts")
+    p_sync.add_argument("--no-audio", action="store_true")
+    p_sync.add_argument("--limit", type=int, default=None)
+    p_sync.add_argument("--auto-transcribe", action="store_true")
+    p_sync.add_argument("--transcribe-profile", default="dual")
+
+    # import-local
+    p_imp = sub.add_parser("import-local", help="Import an external audio file into the local vault.")
+    p_imp.add_argument("audio_path")
+    p_imp.add_argument("--title", default=None)
+    p_imp.add_argument("--account", default="local")
+    p_imp.add_argument("--tag", action="append", default=None)
+    p_imp.add_argument("--notes", default="")
+    p_imp.add_argument("--no-copy", action="store_true")
+
+    # play / listen / clip
+    p_play = sub.add_parser("play", help="Play a recording in the system audio player.")
+    p_play.add_argument("recording_id")
+    p_play.add_argument("--account", default=None)
+
+    p_listen = sub.add_parser("listen", help="Cut and play a specific section by timecode, turn, or query.")
+    p_listen.add_argument("recording_id")
+    p_listen.add_argument("--account", default=None)
+    p_listen.add_argument("--start", default=None)
+    p_listen.add_argument("--end", default=None)
+    p_listen.add_argument("--query", default=None)
+    p_listen.add_argument("--pad", type=float, default=2.0)
+    p_listen.add_argument("--no-open", action="store_true")
+
+    p_clip = sub.add_parser("clip", help="Extract an audio clip (.mp3/.wav/.m4a).")
+    p_clip.add_argument("recording_id")
+    p_clip.add_argument("--start", required=True)
+    p_clip.add_argument("--end", default=None)
+    p_clip.add_argument("--duration", type=float, default=None)
+    p_clip.add_argument("--format", default="mp3")
+    p_clip.add_argument("--output", default=None)
+    p_clip.add_argument("--normalize", action="store_true")
+
+    # transcribe
+    p_tx = sub.add_parser("transcribe", help="Hand off a recording to local GPU roshi-transcription-mcp.")
+    p_tx.add_argument("recording_id")
+    p_tx.add_argument("--profile", default="dual", choices=["fast", "dual", "court"])
+    p_tx.add_argument("--roster", action="append", default=None)
+
+    # policy (includes CLI-only lock/unlock)
+    p_pol = sub.add_parser("policy", help="Inspect or lock/unlock the local privacy policy.")
+    pol_sub = p_pol.add_subparsers(dest="pol_cmd", required=True)
+    pol_sub.add_parser("show", help="Show active privacy policy.")
+    pol_sub.add_parser("lock", help="Lock privacy policy (prevents MCP from weakening rules).")
+    pol_sub.add_parser("unlock", help="Unlock privacy policy (CLI-only).")
+
+    # watch
+    p_watch = sub.add_parser("watch", help="Check recording changes, run watch rules, or run polling daemon.")
+    w_sub = p_watch.add_subparsers(dest="w_cmd", required=True)
+    w_sub.add_parser("status", help="Show watcher status.")
+    w_sub.add_parser("rules", help="List configured watch rules.")
+    p_wrun = w_sub.add_parser("run-once", help="Run one poll + rule evaluation cycle.")
+    p_wrun.add_argument("--account", default=None)
+    p_wrun.add_argument("--dry-run", action="store_true")
+    p_wrun.add_argument("--seed", action="store_true")
+    p_wdaem = w_sub.add_parser("daemon", help="Run foreground polling loop until Ctrl+C.")
+    p_wdaem.add_argument("--account", default=None)
+    p_wdaem.add_argument("--interval", type=float, default=30.0)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.cmd == "doctor":
+        _emit(srv.recorder_doctor())
+        return 0
+
+    if args.cmd == "auth":
+        if args.auth_cmd == "login":
+            _emit(
+                srv.connect_account(
+                    alias=args.alias,
+                    authuser=args.authuser,
+                    headless=args.headless,
+                    timeout_seconds=args.timeout,
+                )
+            )
+            return 0
+        if args.auth_cmd == "import-cookies":
+            if args.cookie_file == "-":
+                raw = sys.stdin.read()
+            else:
+                from pathlib import Path
+                raw = Path(args.cookie_file).read_text(encoding="utf-8")
+            _emit(
+                srv.connect_account(
+                    alias=args.alias,
+                    authuser=args.authuser,
+                    cookie_header_or_json=raw,
+                )
+            )
+            return 0
+        if args.auth_cmd == "list":
+            _emit(srv.list_accounts())
+            return 0
+        if args.auth_cmd == "refresh":
+            _emit(srv.refresh_account_session(account=args.account, force_headless_refresh=args.force))
+            return 0
+
+    if args.cmd == "list":
+        _emit(
+            srv.list_recordings(
+                account=args.account,
+                source=args.source,
+                favorites_only=args.favorites,
+                label=args.label,
+                since=args.since,
+                until=args.until,
+                limit=args.limit,
+            )
+        )
+        return 0
+
+    if args.cmd == "get":
+        _emit(srv.get_recording(args.recording_id, account=args.account, source=args.source))
+        return 0
+
+    if args.cmd == "transcript":
+        res = srv.get_transcript(args.recording_id, account=args.account, format=args.format)
+        if "content" in res:
+            print(res["content"])
+        else:
+            _emit(res)
+        return 0
+
+    if args.cmd == "search":
+        _emit(
+            srv.search_recordings(
+                args.query,
+                account=args.account,
+                source=args.source,
+                regex=args.regex,
+                speaker=args.speaker,
+                since=args.since,
+                until=args.until,
+                limit=args.limit,
+            )
+        )
+        return 0
+
+    if args.cmd == "download":
+        _emit(srv.download_recording(args.recording_id, account=args.account, skip_existing=not args.force))
+        return 0
+
+    if args.cmd == "sync":
+        _emit(
+            srv.sync_recordings(
+                account=args.account,
+                all_accounts=args.all_accounts,
+                include_audio=not args.no_audio,
+                limit=args.limit,
+                auto_transcribe=args.auto_transcribe,
+                transcribe_profile=args.transcribe_profile,
+            )
+        )
+        return 0
+
+    if args.cmd == "import-local":
+        _emit(
+            srv.import_local_recording(
+                args.audio_path,
+                title=args.title,
+                account=args.account,
+                tags=args.tag,
+                notes=args.notes,
+                copy_file=not args.no_copy,
+            )
+        )
+        return 0
+
+    if args.cmd == "play":
+        _emit(srv.play_recording(args.recording_id, account=args.account, open_player=True))
+        return 0
+
+    if args.cmd == "listen":
+        _emit(
+            srv.listen_to_section(
+                args.recording_id,
+                account=args.account,
+                start_time=args.start,
+                end_time=args.end,
+                query=args.query,
+                pad_seconds=args.pad,
+                open_player=not args.no_open,
+            )
+        )
+        return 0
+
+    if args.cmd == "clip":
+        _emit(
+            srv.extract_audio_clip(
+                args.recording_id,
+                start_time=args.start,
+                end_time=args.end,
+                duration_seconds=args.duration,
+                output_format=args.format,
+                output_path=args.output,
+                normalize=args.normalize,
+            )
+        )
+        return 0
+
+    if args.cmd == "transcribe":
+        _emit(srv.transcribe_recording(args.recording_id, profile=args.profile, roster=args.roster))
+        return 0
+
+    if args.cmd == "policy":
+        if args.pol_cmd == "show":
+            _emit(srv.policy.to_dict())
+            return 0
+        if args.pol_cmd == "lock":
+            _emit(srv.policy.set_locked(True))
+            return 0
+        if args.pol_cmd == "unlock":
+            _emit(srv.policy.set_locked(False))
+            return 0
+
+    if args.cmd == "watch":
+        if args.w_cmd == "status":
+            _emit(srv.watcher.status())
+            return 0
+        if args.w_cmd == "rules":
+            _emit({"rules": srv.watcher.list_rules()})
+            return 0
+        if args.w_cmd == "run-once":
+            _emit(srv.watcher.run_once(account=args.account, dry_run=args.dry_run, seed_if_empty=args.seed))
+            return 0
+        if args.w_cmd == "daemon":
+            import time
+
+            print(
+                f"[roshi-recorder-mcp] Watching Google Recorder every {args.interval}s (Ctrl+C to stop)...",
+                file=sys.stderr,
+            )
+            try:
+                while True:
+                    res = srv.watcher.run_once(account=args.account, dry_run=False, seed_if_empty=True)
+                    if res["event_count"] or res["triggered_count"]:
+                        _emit(res)
+                    time.sleep(max(5.0, args.interval))
+            except KeyboardInterrupt:
+                return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

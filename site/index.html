@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roshi's Recorder MCP — Google Recorder &amp; Local Audio Vault MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Google Recorder + SHA-256 Local Vault</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="workflows.html">Field &amp; Evidence Workflows</a>
+        <a href="tools.html">27 MCP Tools</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img class="hero-banner" src="assets/roshi-recorder-mcp-header.png" alt="Roshi's Recorder MCP Hero Banner">
+      <div class="hero-body">
+        <span class="eyebrow">Open MCP 2.x Server &middot; Antigravity &middot; Claude &middot; Codex &middot; CLI</span>
+        <h1>Control Your Entire Google Recorder Library from Any AI</h1>
+        <p class="lead">
+          Direct RPC access to <code>recorder.google.com</code> paired with a crash-safe, SHA-256 verified local SQLite FTS5 vault.
+          Search transcripts, listen to exact spoken sections, extract clips, watch for new or deleted recordings, and hand off audio to local GPU transcription.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#install">Install in Seconds</a>
+          <a class="btn" href="tools.html">Explore 27 MCP Tools</a>
+          <a class="btn" href="workflows.html">Watch &amp; Evidence Workflows</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid" aria-label="Core capabilities">
+      <article class="card">
+        <h3>Direct Backend RPC + Silent Refresh</h3>
+        <p>Speaks Google Recorder's native <code>pixelrecorder-pa.clients6.google.com</code> protocol with persistent Chrome/Edge profiles and silent headless cookie refresh across multiple accounts.</p>
+      </article>
+      <article class="card">
+        <h3>Instant FTS5 + Cloud Search</h3>
+        <p>Search transcripts, speaker turns, audio tags (<code>SPEECH</code>, <code>TELEPHONE</code>, <code>LAUGHTER</code>, <code>MUSIC</code>), regex patterns, and date ranges with &plusmn;N surrounding context turns.</p>
+      </article>
+      <article class="card">
+        <h3>Listen &amp; Clip Any Section</h3>
+        <p>Jump directly to a timestamp or spoken phrase, cut a crisp <code>.mp3</code>/<code>.wav</code>/<code>.m4a</code> clip via bundled FFmpeg, and play it alongside the transcript excerpt.</p>
+      </article>
+      <article class="card">
+        <h3>SHA-256 Vault &amp; Deletion Shield</h3>
+        <p>Atomic downloads with immutable SHA-256 digests and <code>ffprobe</code> creation timestamps. If a recording vanishes from cloud, local files are preserved and flagged <code>deleted_remotely_at</code>.</p>
+      </article>
+      <article class="card">
+        <h3>Field-to-Workstation Watch Engine</h3>
+        <p>Poll one or all accounts for <code>recording_added</code>, <code>recording_updated</code>, <code>recording_removed</code>, or <code>transcript_matched</code> to trigger auto-sync, GPU transcription, Antigravity tasks, or shell hooks.</p>
+      </article>
+      <article class="card">
+        <h3>Cross-Device Local Vault Import</h3>
+        <p><code>recorder.google.com</code> has no web upload endpoint — import <code>.m4a</code>/<code>.mp3</code>/<code>.wav</code> files from any device into the unified local vault for identical search, clipping, and transcription.</p>
+      </article>
+    </section>
+
+    <section id="install">
+      <h2>Install in Seconds</h2>
+      <div class="tabs" role="tablist">
+        <button class="tab-btn" role="tab" aria-selected="true" data-install-tab="antigravity">Antigravity</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-install-tab="uvx">Claude / Cursor / uvx</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-install-tab="codex">OpenAI Codex</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-install-tab="cli">Standalone CLI</button>
+      </div>
+
+      <div class="code-box" data-install-panel="antigravity">
+        <button class="copy-btn" data-copy-target="#cmd-agy">Copy</button>
+        <pre><code id="cmd-agy">agy plugin install RIAEvangelist/roshi-recorder-mcp</code></pre>
+      </div>
+
+      <div class="code-box" data-install-panel="uvx" hidden>
+        <button class="copy-btn" data-copy-target="#cmd-uvx">Copy</button>
+        <pre><code id="cmd-uvx">{
+  "mcpServers": {
+    "roshi-recorder-mcp": {
+      "command": "uvx",
+      "args": ["roshi-recorder-mcp"]
+    }
+  }
+}</code></pre>
+      </div>
+
+      <div class="code-box" data-install-panel="codex" hidden>
+        <button class="copy-btn" data-copy-target="#cmd-codex">Copy</button>
+        <pre><code id="cmd-codex">[mcp_servers.roshi-recorder-mcp]
+command = "uvx"
+args = ["roshi-recorder-mcp"]</code></pre>
+      </div>
+
+      <div class="code-box" data-install-panel="cli" hidden>
+        <button class="copy-btn" data-copy-target="#cmd-cli">Copy</button>
+        <pre><code id="cmd-cli">git clone https://github.com/RIAEvangelist/roshi-recorder-mcp.git
+cd roshi-recorder-mcp
+.\setup.ps1 -InstallPlugin
+.\recorder-tool.ps1 auth login --alias personal
+.\recorder-tool.ps1 sync --all</code></pre>
+      </div>
+    </section>
+
+    <div class="callout">
+      <strong>Part of the Roshi Local-First MCP Suite:</strong>
+      Pair <strong>Roshi's Recorder MCP</strong> with
+      <a href="https://riaevangelist.github.io/roshi-transcription-mcp/"><u>Roshi's Transcription MCP</u></a> (local GPU Nemotron-3-Diarization &amp; court-reporter transcripts) and
+      <a href="https://riaevangelist.github.io/roshi-signal-mcp/"><u>Roshi's Signal MCP</u></a> (encrypted Signal Desktop search, privacy redaction &amp; watch automations).
+    </div>
+  </main>
+
+  <footer>
+    MIT License &middot; Built by RIAEvangelist (Roshi) &middot; Open Model Context Protocol (MCP 2.x)
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

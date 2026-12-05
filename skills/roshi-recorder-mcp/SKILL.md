@@ -1,0 +1,52 @@
+---
+name: roshi-recorder-mcp
+description: Connect to Google Recorder (recorder.google.com) and a local SHA-256 audio vault across multiple accounts. Search transcripts and audio tags, play recordings or listen to exact timestamped/phrase sections, extract MP3/WAV/M4A clips, crash-safe bulk sync with non-destructive deletion preservation, watch for new/updated/removed recordings to trigger automations or local GPU transcription, import external audio from any device, and enforce lockable privacy/redaction policies. Use when the user asks to search, listen to, clip, download, sync, watch, organize, or archive Google Recorder or voice-note recordings.
+---
+
+# Roshi's Recorder MCP
+
+Connects Antigravity (and any MCP client such as Claude Code, Claude Desktop, OpenAI Codex, or Cursor) directly to **Google Recorder (`recorder.google.com`)** via its live `pixelrecorder-pa.clients6.google.com` RPC protocol plus a crash-safe, SHA-256 verified **local SQLite FTS5 vault (`~/RoshiRecordings/`)**.
+
+## 1. Connect Accounts & Verify Readiness
+
+- **Diagnostics**: Call `recorder_doctor()` to inspect browser availability, FFmpeg, connected accounts, vault stats, watcher status, and `roshi-transcription-mcp` bridge readiness.
+- **Sign in once**: Call `connect_account(alias="personal", authuser=0)` to launch an isolated Chrome/Edge profile at `~/.roshi-recorder-mcp/accounts/<alias>/browser_profile` so the user can sign into `recorder.google.com` once. Subsequent session expirations refresh silently in headless mode (`refresh_account_session`).
+- **Multi-account**: Connect additional accounts with separate aliases and/or `authuser` indices (`?authuser=0`, `?authuser=1`, ...). Note that `recorder.google.com` uses `?authuser=N` (never `/u/N/`).
+
+## 2. Search, Read & Inspect Transcripts
+
+- **List recordings**: `list_recordings(account=..., source="auto"|"cloud"|"vault", favorites_only=..., label=..., since=..., until=..., limit=50)`
+- **Search across all recordings**: `search_recordings(query, source="both"|"vault"|"cloud", audio_tags=["SPEECH","TELEPHONE","LAUGHTER"], since=..., until=..., speaker=..., regex=..., context_turns=1)`
+  - Prefer `source="vault"` (or `"both"`) when recordings are synced locally for instant offline SQLite FTS5 + regex + speaker + `±N` context-turn search.
+- **Search inside one recording**: `search_in_recording(recording_id, query, regex=..., context_turns=1)` returns exact `start_ms`/`end_ms` hits ready for clipping or playback.
+- **Read full transcript**: `get_transcript(recording_id, format="structured"|"markdown"|"text"|"srt"|"vtt"|"words", include_words=False)`
+- **Sound events & waveform**: `get_audio_tags(recording_id, include_waveform=False)` returns Google Recorder's sound-event timeline (`SPEECH`, `MUSIC`, `LAUGHTER`, `APPLAUSE`, `TELEPHONE`, `KNOCK`, etc.).
+
+## 3. Play Audio, Listen to Sections & Extract Clips
+
+- **Play full recording**: `play_recording(recording_id, open_player=True)` (auto-downloads `.m4a` to the vault if not yet local).
+- **Listen to any section**: `listen_to_section(recording_id, start_time="01:10", end_time="01:35", open_player=True)` OR pass `start_turn_index`/`end_turn_index` OR pass `query="exact phrase"` with `pad_seconds=2.0`. Cuts a clean clip, launches it in the OS audio player, and returns the surrounding transcript excerpt.
+- **Extract evidence/review clips**: `extract_audio_clip(recording_id, start_time=..., end_time=..., output_format="mp3"|"wav"|"m4a", normalize=False)`
+
+## 4. Crash-Safe Bulk Sync, External Audio Import & GPU Transcription
+
+- **Download one recording**: `download_recording(recording_id, account=..., skip_existing=True)` atomically downloads `.m4a` + `transcript.json/.txt/.md/.srt` + `audio_tags.json` + SHA-256 `manifest.json`.
+- **Incremental multi-account sync**: `sync_recordings(account=..., all_accounts=False, auto_transcribe=False, transcribe_profile="dual")`
+  - Never deletes local files if a recording disappears from `recorder.google.com` — preserves the local copy, sets `deleted_remotely_at`, and reports it in `removed_remotely`.
+- **Import external audio from any device**: `import_local_recording(audio_path, title=..., tags=[...], notes=...)`
+  - `recorder.google.com` does not expose a web upload/create-recording endpoint; `import_local_recording` brings external `.m4a`/`.mp3`/`.wav`/`.flac`/`.ogg` files into the exact same searchable local vault with SHA-256 hashing and `ffprobe` timestamps.
+- **Local GPU court-grade transcription handoff**: `transcribe_recording(recording_id, profile="fast"|"dual"|"court", roster=[...])` hands the vaulted audio directly to `roshi-transcription-mcp` (Nemotron-3-Diarization + Whisper `large-v3` / Parakeet TDT v3).
+
+## 5. Watch & Trigger Automation (Field Capture -> Remote Machine)
+
+- **Manage rules**: `manage_watch_rules(action="add"|"list"|"toggle"|"delete", name=..., rule_action="sync"|"transcribe"|"antigravity_task"|"command", event_types=["recording_added","recording_updated","recording_removed","transcript_matched"], title_contains=..., transcript_contains=..., regex=..., label=..., min_duration_seconds=..., cooldown_seconds=10.0)`
+  - Ideal for remote field-note or evidence workflows: record on Pixel in the field -> remote workstation logged into the same Google account automatically archives SHA-256 copies, transcribes on local GPU, kicks off an Antigravity task, or alerts if a recording is deleted remotely!
+- **Run watcher**:
+  - One-shot for `/schedule` or cron: `manage_recorder_watcher(action="run_once", dry_run=False, seed_if_empty=True)`
+  - Live background daemon: `manage_recorder_watcher(action="start", poll_interval_seconds=30.0)` / `"status"` / `"stop"`
+
+## 6. Cloud Organization, Safeguarded Mutations & Privacy Policy
+
+- **Organize**: `rename_recording`, `manage_labels` (`"list"`, `"update_cloud"` for favorites/labels, `"update_local"` for local vault tags & notes), `rename_speaker`.
+- **Safeguarded mutations**: `manage_sharing` and `delete_recording` default to `dry_run=True` (and `backup_before_delete=True`). Always confirm with the user before setting `dry_run=False`.
+- **Privacy policy**: `get_privacy_policy`, `manage_ignore_list`, `manage_redaction_rules` (`ssn`, `credit_card`, `email`, `phone`, `secrets`, `bank_account`, `ipv4`, custom terms/regexes, `action="test"`). Lock/unlock via CLI (`recorder-tool.ps1 policy lock`).

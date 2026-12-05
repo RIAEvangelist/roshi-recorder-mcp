@@ -1,0 +1,23 @@
+{
+  "name": "roshi-recorder-mcp",
+  "version": "0.1.0",
+  "description": "Manage, search, play, clip, sync, watch, and archive Google Recorder (recorder.google.com) recordings and local audio vaults with SHA-256 chain-of-custody, privacy policies, watch triggers, and local GPU transcription handoff.",
+  "author": {
+    "name": "RIAEvangelist (Roshi)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "homepage": "https://riaevangelist.github.io/roshi-recorder-mcp/",
+  "repository": "https://github.com/RIAEvangelist/roshi-recorder-mcp",
+  "license": "MIT",
+  "keywords": [
+    "google-recorder",
+    "pixel-recorder",
+    "audio",
+    "voice-notes",
+    "transcription",
+    "evidence",
+    "mcp",
+    "local-first"
+  ],
+  "mcpServers": "./.claude-plugin/mcp.json"
+}

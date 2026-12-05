@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workflows — Roshi's Recorder MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Field Notes &amp; Chain-of-Custody Workflows</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="workflows.html" aria-current="page">Field &amp; Evidence Workflows</a>
+        <a href="tools.html">27 MCP Tools</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Field Notes, Evidence Collection &amp; Automation Workflows</h1>
+    <p class="lead">Real-world end-to-end recipes combining live cloud sync, remote-deletion protection, watch rules, and local GPU transcription.</p>
+
+    <h2>1. Field Recording → Remote Workstation Auto-Archive &amp; GPU Transcription</h2>
+    <p>Record on your Pixel phone in the field. Your home or office GPU machine signed into the same Google account watches continuously, pulls down the <code>.m4a</code> with a SHA-256 hash, and generates a court-reporter transcript automatically:</p>
+    <pre><code>1. connect_account(alias="field", authuser=0)
+2. manage_watch_rules(
+     action="add",
+     name="Auto-archive &amp; transcribe field audio",
+     rule_action="transcribe",
+     event_types=["recording_added"],
+     transcribe_profile="dual"
+   )
+3. manage_recorder_watcher(action="start", poll_interval_seconds=30)</code></pre>
+
+    <h2>2. Tamper / Remote-Deletion Alerting</h2>
+    <p>Never lose evidence if a device is compromised or someone deletes a recording from Google Recorder. Local copies remain untouched in <code>~/RoshiRecordings/</code>, stamped with <code>deleted_remotely_at</code>, and immediately trigger an alert:</p>
+    <pre><code>manage_watch_rules(
+  action="add",
+  name="Alert on remote deletion",
+  rule_action="antigravity_task",
+  event_types=["recording_removed"],
+  task_title="ALERT: Recording removed from Google Recorder",
+  task_prompt="Recording '{title}' ({recording_id}) was removed from {account}. Verify local SHA-256 backup at {audio_path}."
+)</code></pre>
+
+    <h2>3. Instant Phrase Search → Listen &amp; Evidence Clip</h2>
+    <pre><code>1. search_recordings(query="watch commander", source="both", context_turns=2)
+2. listen_to_section(recording_id="&lt;id&gt;", query="watch commander", pad_seconds=3.0, open_player=True)
+3. extract_audio_clip(recording_id="&lt;id&gt;", start_time="01:08", end_time="01:42", output_format="mp3", normalize=True)</code></pre>
+
+    <h2>4. Cross-Device Audio Ingestion (Non-Pixel Recordings)</h2>
+    <p>Because <code>recorder.google.com</code> does not provide a web upload endpoint, bring audio from Zoom, iPhone, courtroom FTR, or Signal voice notes straight into the unified local vault:</p>
+    <pre><code>1. import_local_recording(audio_path="C:/Audio/hearing.m4a", title="Hearing Audio", tags=["court", "exhibit"])
+2. transcribe_recording(recording_id="local-&lt;sha16&gt;", profile="court", roster=["Judge Smith", "Mr. Miller"])</code></pre>
+  </main>
+
+  <footer>
+    MIT License &middot; Roshi's Recorder MCP
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

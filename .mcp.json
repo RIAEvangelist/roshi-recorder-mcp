@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "roshi-recorder-mcp": {
+      "command": "uvx",
+      "args": [
+        "roshi-recorder-mcp"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}
