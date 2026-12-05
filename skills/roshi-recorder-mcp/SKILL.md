@@ -36,6 +36,7 @@ Connects Antigravity (and any MCP client such as Claude Code, Claude Desktop, Op
 - **Import external audio from any device**: `import_local_recording(audio_path, title=..., tags=[...], notes=...)`
   - `recorder.google.com` does not expose a web upload/create-recording endpoint; `import_local_recording` brings external `.m4a`/`.mp3`/`.wav`/`.flac`/`.ogg` files into the exact same searchable local vault with SHA-256 hashing and `ffprobe` timestamps.
 - **Local GPU court-grade transcription handoff**: `transcribe_recording(recording_id, profile="fast"|"dual"|"court", roster=[...])` hands the vaulted audio directly to `roshi-transcription-mcp` (Nemotron-3-Diarization + Whisper `large-v3` / Parakeet TDT v3).
+  - If `transcribe_recording` (or `recorder_doctor` / watcher / sync) returns `status: "transcription_mcp_not_installed"`, **install and set up Roshi's Transcription MCP from `https://github.com/RIAEvangelist/roshi-transcription-mcp.git`** (clone + run `.\setup.ps1 -InstallPlugin` on Windows or `./setup.sh --install-plugin` on macOS/Linux, or `agy plugin install RIAEvangelist/roshi-transcription-mcp`), then retry `transcribe_recording`.
 
 ## 5. Watch & Trigger Automation (Field Capture -> Remote Machine)
 

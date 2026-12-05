@@ -17,6 +17,39 @@ from .policy import PrivacyPolicy
 from .vault import RecordingsVault, sanitize_filename
 
 
+TRANSCRIPTION_MCP_REPO_URL = "https://github.com/RIAEvangelist/roshi-transcription-mcp.git"
+TRANSCRIPTION_MCP_HOMEPAGE = "https://github.com/RIAEvangelist/roshi-transcription-mcp"
+
+
+def transcription_mcp_install_guidance() -> dict[str, Any]:
+    """Structured guidance telling an AI agent how to install & set up Roshi's Transcription MCP."""
+    return {
+        "required_mcp": "roshi-transcription-mcp",
+        "repository_url": TRANSCRIPTION_MCP_REPO_URL,
+        "homepage": TRANSCRIPTION_MCP_HOMEPAGE,
+        "agent_instruction": (
+            "Roshi's Transcription MCP (`roshi-transcription-mcp`) is not installed on this machine. "
+            f"Install and set it up from the git repository `{TRANSCRIPTION_MCP_REPO_URL}` "
+            "(clone the repo and run `.\\setup.ps1 -InstallPlugin` on Windows or "
+            "`./setup.sh --install-plugin` on macOS/Linux, or run "
+            "`agy plugin install RIAEvangelist/roshi-transcription-mcp`), "
+            "then retry `transcribe_recording`."
+        ),
+        "install_commands": {
+            "windows_git_setup": (
+                f"git clone {TRANSCRIPTION_MCP_REPO_URL} && "
+                "cd roshi-transcription-mcp && .\\setup.ps1 -InstallPlugin"
+            ),
+            "posix_git_setup": (
+                f"git clone {TRANSCRIPTION_MCP_REPO_URL} && "
+                "cd roshi-transcription-mcp && ./setup.sh --install-plugin"
+            ),
+            "antigravity_plugin": "agy plugin install RIAEvangelist/roshi-transcription-mcp",
+            "pip_git": f"pip install git+{TRANSCRIPTION_MCP_REPO_URL}",
+        },
+    }
+
+
 def detect_transcription_mcp() -> dict[str, Any]:
     """Detect whether Roshi's Transcription MCP is installed locally for GPU handoff."""
     cli = shutil.which("roshi-transcription-cli")
@@ -34,7 +67,12 @@ def detect_transcription_mcp() -> dict[str, Any]:
             "pythonpath": str(plugin_dir),
             "plugin_dir": str(plugin_dir),
         }
-    return {"installed": False, "mode": "none", "plugin_dir": str(plugin_dir)}
+    return {
+        "installed": False,
+        "mode": "none",
+        "plugin_dir": str(plugin_dir),
+        **transcription_mcp_install_guidance(),
+    }
 
 
 def download_single_recording(
@@ -219,10 +257,13 @@ def sync_account(
                 downloaded_count += 1
                 if auto_transcribe and res["recording"].get("audio_path"):
                     try:
-                        transcribe_vault_recording(
+                        tres = transcribe_vault_recording(
                             vault, rid, profile=transcribe_profile
                         )
-                        transcribed_ids.append(rid)
+                        if tres.get("status") == "transcription_mcp_not_installed":
+                            errors.append({"recording_id": rid, "stage": "transcribe", **tres})
+                        else:
+                            transcribed_ids.append(rid)
                     except Exception as exc:
                         errors.append({"recording_id": rid, "stage": "transcribe", "error": str(exc)})
             else:
@@ -310,13 +351,12 @@ def transcribe_vault_recording(
 
     bridge = detect_transcription_mcp()
     if not bridge["installed"]:
+        guidance = transcription_mcp_install_guidance()
         return {
             "status": "transcription_mcp_not_installed",
-            "message": (
-                "Roshi's Transcription MCP is not installed on this machine. "
-                "Install it with `agy plugin install RIAEvangelist/roshi-transcription-mcp` "
-                "or `uvx roshi-transcription-mcp` to enable local GPU Nemotron/Whisper transcription."
-            ),
+            "message": guidance["agent_instruction"],
+            **guidance,
+            "recording_id": raw["recording_id"],
             "audio_path": audio_path,
         }
 

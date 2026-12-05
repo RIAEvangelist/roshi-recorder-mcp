@@ -40,7 +40,12 @@ from recorder_mcp.jspb import (
     parse_transcription_response,
 )
 from recorder_mcp.policy import PrivacyPolicy
-from recorder_mcp.sync import sync_account
+from recorder_mcp.sync import (
+    TRANSCRIPTION_MCP_REPO_URL,
+    detect_transcription_mcp,
+    sync_account,
+    transcribe_vault_recording,
+)
 from recorder_mcp.vault import RecordingsVault
 from recorder_mcp.watcher import RecorderWatchEngine
 
@@ -399,6 +404,29 @@ class TestMCPToolSurface(unittest.TestCase):
             res = srv.delete_recording(["r1"])
             self.assertTrue(res["dry_run"])
             self.assertTrue(res["backup_before_delete"])
+
+    def test_missing_transcription_mcp_instructs_git_install(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            pol = PrivacyPolicy(path=base / "policy.json")
+            vault = RecordingsVault(vault_dir=base / "vault", policy=pol)
+            wav_src = _make_wav(base / "memo.wav", duration_sec=1.0)
+            imported = vault.import_local_audio(wav_src, title="Test Memo")
+
+            with patch("recorder_mcp.sync.shutil.which", return_value=None), patch(
+                "recorder_mcp.sync.Path.home", return_value=base / "empty_home"
+            ):
+                detected = detect_transcription_mcp()
+                self.assertFalse(detected["installed"])
+                self.assertEqual(detected["repository_url"], TRANSCRIPTION_MCP_REPO_URL)
+                self.assertIn(TRANSCRIPTION_MCP_REPO_URL, detected["agent_instruction"])
+
+                res = transcribe_vault_recording(vault, imported["recording_id"])
+                self.assertEqual(res["status"], "transcription_mcp_not_installed")
+                self.assertEqual(res["repository_url"], TRANSCRIPTION_MCP_REPO_URL)
+                self.assertIn("Install and set it up from the git repository", res["agent_instruction"])
+                self.assertIn("windows_git_setup", res["install_commands"])
+                self.assertIn("posix_git_setup", res["install_commands"])
 
 
 if __name__ == "__main__":

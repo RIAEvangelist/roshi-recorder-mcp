@@ -65,6 +65,9 @@ mcp = MCPServer(
         "(recorder.google.com) recordings and local audio vaults across devices. "
         "Note: recorder.google.com has no web upload/create-recording endpoint; use "
         "import_local_recording to bring external audio from any device into the unified local vault. "
+        "If `transcribe_recording` (or auto-transcription) returns `status='transcription_mcp_not_installed'`, "
+        "follow its `agent_instruction` to install and set up Roshi's Transcription MCP from "
+        "https://github.com/RIAEvangelist/roshi-transcription-mcp.git and then retry transcription. "
         "Never leak cookies/tokens, and confirm with the user before running delete_recording or "
         "manage_sharing with dry_run=False."
     ),
@@ -810,7 +813,10 @@ def import_local_recording(
     description=(
         "Hand off any vaulted or Google Recorder recording to local GPU `roshi-transcription-mcp` "
         "(NVIDIA Nemotron-3-Diarization + Whisper large-v3 / Parakeet TDT v3 / Nemotron-3.5) to generate "
-        "higher-accuracy speaker diarization and court-reporter transcripts (PDF, DOCX, MD, TXT, SRT)."
+        "higher-accuracy speaker diarization and court-reporter transcripts (PDF, DOCX, MD, TXT, SRT). "
+        "If `roshi-transcription-mcp` is not installed, returns `status='transcription_mcp_not_installed'` "
+        "with `repository_url` (`https://github.com/RIAEvangelist/roshi-transcription-mcp.git`) and "
+        "`agent_instruction` telling the AI to install and set it up first."
     ),
     annotations=ToolAnnotations(
         title="Transcribe Recording with Roshi GPU Pipeline",
