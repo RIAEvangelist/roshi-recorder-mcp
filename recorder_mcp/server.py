@@ -744,6 +744,12 @@ def sync_recordings(
     label_filter: str = "",
     auto_transcribe: bool = False,
     transcribe_profile: str = "dual",
+    transcribe_precision: str = "auto",
+    transcribe_include_whisper: bool = False,
+    transcribe_device: str = "auto",
+    transcribe_language: str | None = None,
+    transcribe_roster: list[str] | None = None,
+    transcribe_label_style: str = "court_standard",
 ) -> dict[str, Any]:
     """Incrementally sync one or all Google Recorder accounts into `~/RoshiRecordings/`."""
     kwargs = dict(
@@ -756,6 +762,12 @@ def sync_recordings(
         label_filter=label_filter,
         auto_transcribe=auto_transcribe,
         transcribe_profile=transcribe_profile,
+        transcribe_precision=transcribe_precision,
+        transcribe_include_whisper=transcribe_include_whisper,
+        transcribe_device=transcribe_device,
+        transcribe_language=transcribe_language,
+        transcribe_roster=transcribe_roster,
+        transcribe_label_style=transcribe_label_style,
     )
     if all_accounts:
         return sync_all_accounts(client, vault, policy, **kwargs)
@@ -812,8 +824,10 @@ def import_local_recording(
     title="Transcribe Recording with Roshi GPU Pipeline",
     description=(
         "Hand off any vaulted or Google Recorder recording to local GPU `roshi-transcription-mcp` "
-        "(NVIDIA Nemotron-3-Diarization + Whisper large-v3 / Parakeet TDT v3 / Nemotron-3.5) to generate "
-        "higher-accuracy speaker diarization and court-reporter transcripts (PDF, DOCX, MD, TXT, SRT). "
+        "(NVIDIA Nemotron-3-Diarization + Whisper large-v3 / Parakeet TDT v3 / Nemotron-3.5) with full "
+        "quality control (`profile`: 'fast'|'dual'|'court', `precision`: 'auto'|'f32'|'bf16'|'f16'|'q8_0', "
+        "`include_whisper`, `device`, `language`, `roster`, `label_style`). Backfills the higher-accuracy "
+        "diarized turns into the local vault's FTS5 index while preserving Google's original transcript. "
         "If `roshi-transcription-mcp` is not installed, returns `status='transcription_mcp_not_installed'` "
         "with `repository_url` (`https://github.com/RIAEvangelist/roshi-transcription-mcp.git`) and "
         "`agent_instruction` telling the AI to install and set it up first."
@@ -830,8 +844,14 @@ def transcribe_recording(
     recording_id: str,
     account: str | None = None,
     profile: str = "dual",
+    precision: str = "auto",
+    include_whisper: bool = False,
+    device: str = "auto",
+    language: str | None = None,
     roster: list[str] | None = None,
+    roster_file: str | None = None,
     label_style: str = "court_standard",
+    update_vault_transcript: bool = True,
 ) -> dict[str, Any]:
     """Auto-download if needed and transcribe locally with `roshi-transcription-mcp`."""
     rec, _ = _ensure_local_audio_and_transcript(recording_id, account=account)
@@ -839,8 +859,14 @@ def transcribe_recording(
         vault,
         rec["recording_id"],
         profile=profile,
+        precision=precision,
+        include_whisper=include_whisper,
+        device=device,
+        language=language,
         roster=roster,
+        roster_file=roster_file,
         label_style=label_style,
+        update_vault_transcript=update_vault_transcript,
     )
 
 
@@ -1427,6 +1453,11 @@ def manage_watch_rules(
     task_title: str | None = None,
     task_model: str = "flash",
     transcribe_profile: str = "dual",
+    transcribe_precision: str = "auto",
+    transcribe_include_whisper: bool = False,
+    transcribe_device: str = "auto",
+    transcribe_language: str | None = None,
+    transcribe_label_style: str = "court_standard",
     enabled: bool = True,
 ) -> dict[str, Any]:
     """List, add, toggle, or delete watch/trigger automation rules."""
@@ -1454,6 +1485,11 @@ def manage_watch_rules(
             task_title=task_title,
             task_model=task_model,
             transcribe_profile=transcribe_profile,
+            transcribe_precision=transcribe_precision,
+            transcribe_include_whisper=transcribe_include_whisper,
+            transcribe_device=transcribe_device,
+            transcribe_language=transcribe_language,
+            transcribe_label_style=transcribe_label_style,
             enabled=enabled,
         )
         return {"status": "added", "rule": rule}

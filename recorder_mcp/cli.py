@@ -86,7 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--no-audio", action="store_true")
     p_sync.add_argument("--limit", type=int, default=None)
     p_sync.add_argument("--auto-transcribe", action="store_true")
-    p_sync.add_argument("--transcribe-profile", default="dual")
+    p_sync.add_argument("--transcribe-profile", default="dual", choices=["fast", "dual", "court"])
+    p_sync.add_argument("--transcribe-precision", default="auto", choices=["auto", "f32", "bf16", "f16", "q8_0", "q6_k", "q4_k"])
+    p_sync.add_argument("--whisper", action="store_true", dest="transcribe_whisper")
 
     # import-local
     p_imp = sub.add_parser("import-local", help="Import an external audio file into the local vault.")
@@ -124,7 +126,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_tx = sub.add_parser("transcribe", help="Hand off a recording to local GPU roshi-transcription-mcp.")
     p_tx.add_argument("recording_id")
     p_tx.add_argument("--profile", default="dual", choices=["fast", "dual", "court"])
+    p_tx.add_argument("--precision", default="auto", choices=["auto", "f32", "bf16", "f16", "q8_0", "q6_k", "q4_k"])
+    p_tx.add_argument("--whisper", action="store_true")
+    p_tx.add_argument("--device", default="auto")
+    p_tx.add_argument("--language", default=None)
+    p_tx.add_argument("--label-style", default="court_standard", choices=["court_standard", "title_and_name", "name_only", "title_only"])
     p_tx.add_argument("--roster", action="append", default=None)
+    p_tx.add_argument("--roster-file", default=None)
+    p_tx.add_argument("--no-vault-update", action="store_true")
 
     # policy (includes CLI-only lock/unlock)
     p_pol = sub.add_parser("policy", help="Inspect or lock/unlock the local privacy policy.")
@@ -243,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
                 limit=args.limit,
                 auto_transcribe=args.auto_transcribe,
                 transcribe_profile=args.transcribe_profile,
+                transcribe_precision=args.transcribe_precision,
+                transcribe_include_whisper=args.transcribe_whisper,
             )
         )
         return 0
@@ -293,7 +304,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "transcribe":
-        _emit(srv.transcribe_recording(args.recording_id, profile=args.profile, roster=args.roster))
+        _emit(
+            srv.transcribe_recording(
+                args.recording_id,
+                profile=args.profile,
+                precision=args.precision,
+                include_whisper=args.whisper,
+                device=args.device,
+                language=args.language,
+                roster=args.roster,
+                roster_file=args.roster_file,
+                label_style=args.label_style,
+                update_vault_transcript=not args.no_vault_update,
+            )
+        )
         return 0
 
     if args.cmd == "policy":

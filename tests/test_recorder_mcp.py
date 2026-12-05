@@ -405,6 +405,91 @@ class TestMCPToolSurface(unittest.TestCase):
             self.assertTrue(res["dry_run"])
             self.assertTrue(res["backup_before_delete"])
 
+    def test_transcription_quality_controls_and_fts_backfill(self) -> None:
+        from recorder_mcp.sync import transcribe_vault_recording
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            pol = PrivacyPolicy(path=base / "policy.json")
+            vault = RecordingsVault(vault_dir=base / "vault", policy=pol)
+            wav_src = _make_wav(base / "call.wav", duration_sec=1.5)
+            rec = vault.import_local_audio(
+                wav_src,
+                title="Sunrun Call",
+                transcript_text="Rough Google draft transcript.",
+            )
+
+            job_dir = base / "job_out"
+            job_dir.mkdir()
+            (job_dir / "turns.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "turn_id": "T0001",
+                            "start": 1.0,
+                            "end": 4.2,
+                            "cluster_id": "D2",
+                            "text": "Hi, this is Nicole with Sunrun on a recorded line.",
+                            "word_count": 10,
+                            "uncertain": False,
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (job_dir / "speaker_map.json").write_text(
+                json.dumps({"D2": {"cluster_id": "D2", "court_label": "NICOLE", "name": "Nicole"}}),
+                encoding="utf-8",
+            )
+
+            captured_cmd: list[str] = []
+
+            def _fake_run(cmd, **kwargs):
+                captured_cmd.extend(cmd)
+                m = MagicMock()
+                m.returncode = 0
+                m.stdout = json.dumps({"job_dir": str(job_dir)})
+                m.stderr = ""
+                return m
+
+            with (
+                patch(
+                    "recorder_mcp.sync.detect_transcription_mcp",
+                    return_value={"installed": True, "command": ["roshi-transcription-cli"]},
+                ),
+                patch("recorder_mcp.sync.subprocess.run", side_effect=_fake_run),
+            ):
+                res = transcribe_vault_recording(
+                    vault,
+                    rec["recording_id"],
+                    profile="court",
+                    precision="bf16",
+                    include_whisper=True,
+                    device="cuda:0",
+                    language="en",
+                    roster=["Nicole (Sunrun)"],
+                    label_style="title_and_name",
+                )
+
+            self.assertEqual(res["status"], "transcribed")
+            self.assertTrue(res["vault_fts_updated"])
+            self.assertIn("--profile", captured_cmd)
+            self.assertIn("court", captured_cmd)
+            self.assertIn("--precision", captured_cmd)
+            self.assertIn("bf16", captured_cmd)
+            self.assertIn("--whisper", captured_cmd)
+            self.assertIn("--device", captured_cmd)
+            self.assertIn("cuda:0", captured_cmd)
+            self.assertIn("--language", captured_cmd)
+            self.assertIn("en", captured_cmd)
+            self.assertIn("--roster", captured_cmd)
+
+            hits = vault.search_vault("Nicole with Sunrun")
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["speakers"].get("1"), "Nicole")
+            t_dir = Path(hits[0]["transcript_dir"])
+            self.assertTrue((t_dir / "google_transcript.json").exists())
+
     def test_missing_transcription_mcp_instructs_git_install(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

@@ -142,6 +142,11 @@ class RecorderWatchEngine:
         task_title: str | None = None,
         task_model: str = "flash",
         transcribe_profile: str = "dual",
+        transcribe_precision: str = "auto",
+        transcribe_include_whisper: bool = False,
+        transcribe_device: str = "auto",
+        transcribe_language: str | None = None,
+        transcribe_label_style: str = "court_standard",
         enabled: bool = True,
     ) -> dict[str, Any]:
         if action not in VALID_ACTIONS:
@@ -176,6 +181,11 @@ class RecorderWatchEngine:
             "task_title": task_title,
             "task_model": task_model,
             "transcribe_profile": transcribe_profile,
+            "transcribe_precision": transcribe_precision,
+            "transcribe_include_whisper": bool(transcribe_include_whisper),
+            "transcribe_device": transcribe_device,
+            "transcribe_language": transcribe_language,
+            "transcribe_label_style": transcribe_label_style,
             "created_at": _now_iso(),
         }
         rules = self._load_rules()
@@ -411,7 +421,14 @@ class RecorderWatchEngine:
                 self.client, self.vault, self.policy, rid, account=acct, skip_existing=True
             )
             tres = transcribe_vault_recording(
-                self.vault, rid, profile=str(rule.get("transcribe_profile", "dual"))
+                self.vault,
+                rid,
+                profile=str(rule.get("transcribe_profile", "dual")),
+                precision=str(rule.get("transcribe_precision", "auto")),
+                include_whisper=bool(rule.get("transcribe_include_whisper", False)),
+                device=str(rule.get("transcribe_device", "auto")),
+                language=rule.get("transcribe_language"),
+                label_style=str(rule.get("transcribe_label_style", "court_standard")),
             )
             return {"rule_id": rule["id"], "action": action, "result": tres}
 

@@ -201,6 +201,12 @@ def sync_account(
     label_filter: str = "",
     auto_transcribe: bool = False,
     transcribe_profile: str = "dual",
+    transcribe_precision: str = "auto",
+    transcribe_include_whisper: bool = False,
+    transcribe_device: str = "auto",
+    transcribe_language: str | None = None,
+    transcribe_roster: list[str] | None = None,
+    transcribe_label_style: str = "court_standard",
 ) -> dict[str, Any]:
     """Incrementally sync a Google Recorder account into the local vault.
 
@@ -258,7 +264,15 @@ def sync_account(
                 if auto_transcribe and res["recording"].get("audio_path"):
                     try:
                         tres = transcribe_vault_recording(
-                            vault, rid, profile=transcribe_profile
+                            vault,
+                            rid,
+                            profile=transcribe_profile,
+                            precision=transcribe_precision,
+                            include_whisper=transcribe_include_whisper,
+                            device=transcribe_device,
+                            language=transcribe_language,
+                            roster=transcribe_roster,
+                            label_style=transcribe_label_style,
                         )
                         if tres.get("status") == "transcription_mcp_not_installed":
                             errors.append({"recording_id": rid, "stage": "transcribe", **tres})
@@ -331,15 +345,110 @@ def sync_all_accounts(
     return {"accounts_synced": len(results), "results": results}
 
 
+def _load_roshi_transcription_job_as_vault_transcript(
+    job_dir: Path,
+) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """Convert a completed `roshi-transcription-mcp` job (`turns.json` + `speaker_map.json`)
+    into the Recorder vault's normalized transcript dict so FTS5 search & clipping use it."""
+    from .jspb import format_timestamp_ms
+
+    turns_path = job_dir / "turns.json"
+    if not turns_path.exists():
+        return None, {}
+
+    raw_turns = json.loads(turns_path.read_text(encoding="utf-8"))
+    if not isinstance(raw_turns, list) or not raw_turns:
+        return None, {}
+
+    speaker_map_raw: dict[str, Any] = {}
+    smap_path = job_dir / "speaker_map.json"
+    if smap_path.exists():
+        try:
+            loaded = json.loads(smap_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                speaker_map_raw = loaded
+        except Exception:
+            pass
+
+    cluster_to_label: dict[str, str] = {}
+    cluster_to_id: dict[str, int] = {}
+    speakers_out: dict[str, str] = {}
+    for cid, info in speaker_map_raw.items():
+        if not isinstance(info, dict):
+            continue
+        label = str(info.get("name") or info.get("court_label") or cid)
+        cluster_to_label[cid] = label
+
+    turns_out: list[dict[str, Any]] = []
+    word_total = 0
+    for idx, t in enumerate(raw_turns):
+        if not isinstance(t, dict):
+            continue
+        text = str(t.get("text") or "").strip()
+        if not text:
+            continue
+        cid = str(t.get("cluster_id") or "D1")
+        if cid not in cluster_to_id:
+            cluster_to_id[cid] = len(cluster_to_id) + 1
+        sid = cluster_to_id[cid]
+        spk = str(t.get("speaker_override") or cluster_to_label.get(cid) or cid)
+        speakers_out[str(sid)] = spk
+        start_ms = int(round(float(t.get("start", 0.0)) * 1000))
+        end_ms = int(round(float(t.get("end", 0.0)) * 1000))
+        wc = int(t.get("word_count") or len(text.split()))
+        word_total += wc
+        turns_out.append(
+            {
+                "turn_index": idx,
+                "turn_id": str(t.get("turn_id") or f"T{idx + 1:04d}"),
+                "speaker_id": sid,
+                "cluster_id": cid,
+                "speaker": spk,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "start_display": format_timestamp_ms(start_ms),
+                "end_display": format_timestamp_ms(end_ms),
+                "text": text,
+                "uncertain": bool(t.get("uncertain", False)),
+            }
+        )
+
+    if not turns_out:
+        return None, speakers_out
+
+    full_text = "\n\n".join(f"[{t['speaker']}] {t['text']}" for t in turns_out)
+    plain_text = " ".join(t["text"] for t in turns_out)
+    return (
+        {
+            "source_engine": "roshi-transcription-mcp",
+            "job_dir": str(job_dir),
+            "languages": ["en-US"],
+            "word_count": word_total,
+            "turn_count": len(turns_out),
+            "turns": turns_out,
+            "words": [],
+            "text": full_text,
+            "plain_text": plain_text,
+        },
+        speakers_out,
+    )
+
+
 def transcribe_vault_recording(
     vault: RecordingsVault,
     recording_id: str,
     *,
     profile: str = "dual",
+    precision: str = "auto",
+    include_whisper: bool = False,
+    device: str = "auto",
+    language: str | None = None,
     roster: list[str] | None = None,
+    roster_file: str | None = None,
     label_style: str = "court_standard",
+    update_vault_transcript: bool = True,
 ) -> dict[str, Any]:
-    """Hand off a vaulted audio file to local GPU `roshi-transcription-mcp`."""
+    """Hand off a vaulted audio file to local GPU `roshi-transcription-mcp` with full quality control."""
     raw = vault.get_recording_raw(recording_id)
     if not raw:
         raise LookupError(f"Recording {recording_id!r} not found in local vault.")
@@ -365,9 +474,19 @@ def transcribe_vault_recording(
         audio_path,
         "--profile",
         profile,
+        "--precision",
+        precision,
+        "--device",
+        device,
         "--label-style",
         label_style,
     ]
+    if include_whisper:
+        cmd.append("--whisper")
+    if language:
+        cmd.extend(["--language", language])
+    if roster_file:
+        cmd.extend(["--roster-file", roster_file])
     for member in roster or []:
         cmd.extend(["--roster", member])
 
@@ -376,7 +495,7 @@ def transcribe_vault_recording(
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = bridge["pythonpath"] + (os.pathsep + existing_pp if existing_pp else "")
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=1800, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=3600, check=False)
     if proc.returncode != 0:
         raise RuntimeError(
             f"roshi-transcription-mcp failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[:400]}"
@@ -388,19 +507,42 @@ def transcribe_vault_recording(
     except Exception:
         parsed_out = {"raw_output": proc.stdout.strip()[-1000:]}
 
-    job_dir = str(parsed_out.get("job_dir") or parsed_out.get("output_dir") or "")
-    if job_dir:
+    job_dir_str = str(parsed_out.get("job_dir") or parsed_out.get("output_dir") or "")
+    vault_transcript_updated = False
+    if job_dir_str:
+        job_path = Path(job_dir_str)
+        backfill_transcript = None
+        backfill_speakers: dict[str, str] = {}
+        if update_vault_transcript and job_path.exists():
+            t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
+            if t_dir and (t_dir / "transcript.json").exists() and not (t_dir / "google_transcript.json").exists():
+                shutil.copy2(t_dir / "transcript.json", t_dir / "google_transcript.json")
+            backfill_transcript, backfill_speakers = _load_roshi_transcription_job_as_vault_transcript(job_path)
+            vault_transcript_updated = backfill_transcript is not None
+
+        meta_patch: dict[str, Any] = {"recording_id": raw["recording_id"]}
+        if backfill_speakers:
+            meta_patch["speakers"] = backfill_speakers
         vault.upsert_recording(
-            {"recording_id": raw["recording_id"]},
+            meta_patch,
             account=raw["account"],
             source=raw["source"],
-            transcription_job_dir=job_dir,
+            transcript=backfill_transcript,
+            transcription_job_dir=job_dir_str,
         )
 
     return {
         "status": "transcribed",
         "recording_id": raw["recording_id"],
-        "profile": profile,
-        "job_dir": job_dir,
+        "quality": {
+            "profile": profile,
+            "precision": precision,
+            "include_whisper": include_whisper,
+            "device": device,
+            "language": language,
+            "label_style": label_style,
+        },
+        "job_dir": job_dir_str,
+        "vault_fts_updated": vault_transcript_updated,
         "result": parsed_out,
     }

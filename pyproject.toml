@@ -52,6 +52,11 @@ dependencies = [
     "imageio-ffmpeg>=0.5.1",
 ]
 
+[project.optional-dependencies]
+transcription = ["roshi-transcription-mcp>=0.1.0"]
+signal = ["roshi-signal-mcp>=0.2.0"]
+suite = ["roshi-transcription-mcp>=0.1.0", "roshi-signal-mcp>=0.2.0"]
+
 [project.urls]
 Homepage = "https://riaevangelist.github.io/roshi-recorder-mcp/"
 Documentation = "https://riaevangelist.github.io/roshi-recorder-mcp/"
