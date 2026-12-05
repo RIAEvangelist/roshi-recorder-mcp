@@ -3,7 +3,7 @@
   "name": "io.github.RIAEvangelist/roshi-recorder-mcp",
   "title": "Roshi's Recorder MCP",
   "description": "Google Recorder & local audio vault MCP: search, play, clip, sync, watch & archive recordings.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://riaevangelist.github.io/roshi-recorder-mcp/",
   "repository": {
     "url": "https://github.com/RIAEvangelist/roshi-recorder-mcp",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "roshi-recorder-mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "transport": {
         "type": "stdio"
       }

@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.0-0E7490" alt="Version 0.1.0">
+  <img src="https://img.shields.io/badge/version-0.1.1-0E7490" alt="Version 0.1.1">
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-12d9c4?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/MCP-2.x%20stdio-12d9c4" alt="MCP 2.x stdio">
   <img src="https://img.shields.io/badge/Antigravity%20%7C%20Claude%20%7C%20Codex-plugin-0E7490" alt="Multi-AI Plugin">
@@ -174,3 +174,5 @@ Run one-shot checks with `/schedule` or cron (`manage_recorder_watcher(action="r
 ## License
 
 MIT — see [LICENSE](./LICENSE).
+
+<!-- mcp-name: io.github.RIAEvangelist/roshi-recorder-mcp -->
