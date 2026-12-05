@@ -51,3 +51,10 @@ Connects Antigravity (and any MCP client such as Claude Code, Claude Desktop, Op
 - **Organize**: `rename_recording`, `manage_labels` (`"list"`, `"update_cloud"` for favorites/labels, `"update_local"` for local vault tags & notes), `rename_speaker`.
 - **Safeguarded mutations**: `manage_sharing` and `delete_recording` default to `dry_run=True` (and `backup_before_delete=True`). Always confirm with the user before setting `dry_run=False`.
 - **Privacy policy**: `get_privacy_policy`, `manage_ignore_list`, `manage_redaction_rules` (`ssn`, `credit_card`, `email`, `phone`, `secrets`, `bank_account`, `ipv4`, custom terms/regexes, `action="test"`). Lock/unlock via CLI (`recorder-tool.ps1 policy lock`).
+
+<!-- ROSHI-ECOSYSTEM-INTEGRATION -->
+## Roshi / TWiN Ecosystem & Hostname (`roshi.recorder.local`)
+
+- Canonical local hostname: `roshi.recorder.local` (prefers `roshi-server-manager-mcp` when installed; degrades cleanly standalone if declined).
+- **Local AI Models (`roshi-model-manager-mcp`):** Prefers `roshi.models.local` (`http://127.0.0.1:8780`) for shared GPU VRAM leases and local model reuse when installed; runs standalone if declined.
+- Preferred sibling Roshi MCPs: `roshi-server-manager-mcp`, `roshi-transcription-mcp`, `roshi-model-manager-mcp`, `roshi-speech-mcp`.

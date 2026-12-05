@@ -176,3 +176,34 @@ Run one-shot checks with `/schedule` or cron (`manage_recorder_watcher(action="r
 MIT — see [LICENSE](./LICENSE).
 
 <!-- mcp-name: io.github.RIAEvangelist/roshi-recorder-mcp -->
+
+<!-- ROSHI-ECOSYSTEM-INTEGRATION -->
+## Roshi & TWiN Ecosystem Integration (`roshi.recorder.local`)
+
+- **Canonical Local Hostname:** `roshi.recorder.local` (zero-config browser alias: `roshi.recorder.localhost`)
+- **Server Manager Preference (`roshi-server-manager-mcp`):** Automatically detects and registers with `roshi.servers.local` (`http://127.0.0.1:8790`) whenever installed, and proceeds gracefully standalone if you opt not to install it.
+- **Local AI Models (`roshi-model-manager-mcp`):** Prefers `roshi.models.local` (`http://127.0.0.1:8780`) for shared GPU VRAM leases and local model reuse when installed; runs standalone if declined.
+- **Preferred Sibling Roshi MCPs:** `roshi-server-manager-mcp`, `roshi-transcription-mcp`, `roshi-model-manager-mcp`, `roshi-speech-mcp`
+
+### Multi-Host Install (Antigravity · Hermes · VS Code / GitHub Copilot · Codex · Claude Code)
+
+- **VS Code / GitHub Copilot** (`.vscode/mcp.json` included in this repo):
+  ```json
+  {
+    "servers": {
+      "roshi-recorder-mcp": {
+        "type": "stdio",
+        "command": "python",
+        "args": ["bootstrap_mcp.py"]
+      }
+    }
+  }
+  ```
+- **Nous Research Hermes Agent** (`config.yaml`):
+  ```yaml
+  mcp_servers:
+    roshi-recorder-mcp:
+      command: python
+      args: ["bootstrap_mcp.py"]
+  ```
+- **Official MCP Registry / GitHub MCP Registry / PyPI:** `io.github.RIAEvangelist/roshi-recorder-mcp` (`pip install roshi-recorder-mcp`)

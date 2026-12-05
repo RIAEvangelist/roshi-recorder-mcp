@@ -1543,7 +1543,26 @@ def manage_recorder_watcher(
     raise ValueError("action must be 'status', 'check_changes', 'run_once', 'start', 'stop', or 'reset_state'.")
 
 
+
+# Roshi / TWiN ecosystem auto-registration (non-blocking; no-op if roshi-server-manager-mcp not installed)
+def _register_roshi_ecosystem() -> None:
+    try:
+        from .roshi_ecosystem import register_async
+        register_async(
+            server_id='roshi-recorder-mcp',
+            name="Roshi's Recorder MCP",
+            blurb='Google Recorder & local SHA-256 audio vault with transcript search, clips, and watch automations.',
+            local_hostname='roshi.recorder.local',
+            port=None,
+            category='media',
+            avatar_preset='media-wave',
+            health_url='',
+        )
+    except Exception:
+        pass
+
 def main() -> None:
+    _register_roshi_ecosystem()
     mcp.run()
 
 
