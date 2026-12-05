@@ -180,6 +180,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_wdaem.add_argument("--account", default=None)
     p_wdaem.add_argument("--interval", type=float, default=30.0)
 
+    # hosting
+    p_host = sub.add_parser(
+        "hosting",
+        help="Manage Local-Only / Intranet (LAN) hosting, Sanctuary Status Dashboard, and optional Streamable HTTP MCP.",
+    )
+    h_sub = p_host.add_subparsers(dest="host_cmd", required=True)
+    h_sub.add_parser("status", help="Show hosting mode, canonical URL, LAN URLs, and masked Bearer auth status.")
+
+    p_hstart = h_sub.add_parser("start", help="Start the Sanctuary Status & Hosting Dashboard server.")
+    p_hstart.add_argument("--port", type=int, default=None, help="Override internal dashboard port (default 8786).")
+    p_hstart.add_argument("--foreground", action="store_true", help="Run in foreground instead of detached background.")
+
+    h_sub.add_parser("stop", help="Stop the running Sanctuary Status & Hosting Dashboard server.")
+
+    p_hen = h_sub.add_parser("enable-intranet", help="Opt into Intranet (LAN) hosting with Bearer auth.")
+    p_hen.add_argument("--no-auth", action="store_true", help="Disable Bearer auth enforcement (not recommended).")
+
+    h_sub.add_parser("disable-intranet", help="Return to strict Local-Only hosting mode.")
+    h_sub.add_parser("rotate-token", help="Generate a new Intranet Bearer token (never prints raw token).")
+
+    p_hserve = h_sub.add_parser(
+        "serve",
+        help="Run the Sanctuary Status Dashboard (or Streamable HTTP MCP with --mcp-http) in the foreground.",
+    )
+    p_hserve.add_argument("--port", type=int, default=None, help="Override port.")
+    p_hserve.add_argument("--intranet", action="store_true", help="Enable Intranet (LAN) mode before serving.")
+    p_hserve.add_argument("--no-auth", action="store_true", help="Disable Bearer auth when enabling Intranet.")
+    p_hserve.add_argument("--mcp-http", action="store_true", help="Serve the MCP server over Streamable HTTP (/mcp).")
+    p_hserve.add_argument("--path", default="/mcp", help="Streamable HTTP path when using --mcp-http (default /mcp).")
+
     return p
 
 
@@ -398,6 +428,45 @@ def main(argv: list[str] | None = None) -> int:
                     time.sleep(max(5.0, args.interval))
             except KeyboardInterrupt:
                 return 0
+
+    if args.cmd == "hosting":
+        from . import hosting as hmod
+
+        if args.host_cmd == "status":
+            _emit(srv.manage_hosting(action="status"))
+            return 0
+        if args.host_cmd == "enable-intranet":
+            _emit(srv.manage_hosting(action="enable_intranet", require_auth=not args.no_auth))
+            return 0
+        if args.host_cmd == "disable-intranet":
+            _emit(srv.manage_hosting(action="disable_intranet"))
+            return 0
+        if args.host_cmd == "rotate-token":
+            _emit(srv.manage_hosting(action="rotate_token"))
+            return 0
+        if args.host_cmd == "start":
+            if args.foreground:
+                _emit(hmod.start_hosting_server(port=args.port, background=False))
+            else:
+                _emit(hmod.start_detached_hosting_process(port=args.port))
+            return 0
+        if args.host_cmd == "stop":
+            _emit(hmod.stop_detached_hosting_process())
+            return 0
+        if args.host_cmd == "serve":
+            if args.intranet:
+                hmod.enable_intranet(require_auth=not args.no_auth)
+            if args.mcp_http:
+                hmod.serve_mcp_http(
+                    srv.mcp,
+                    mode="intranet" if args.intranet else None,
+                    port=args.port,
+                    streamable_http_path=args.path,
+                    require_auth=not args.no_auth,
+                )
+                return 0
+            hmod.start_hosting_server(port=args.port, background=False)
+            return 0
 
     return 1
 

@@ -41,6 +41,12 @@ from .auth import (
     import_cookies_for_account,
 )
 from .client import RecorderClient
+from .hosting import (
+    DEFAULT_PORT as HOSTING_DEFAULT_PORT,
+    bind_host_for_mode,
+    load_hosting_config,
+    manage_hosting_action,
+)
 from .jspb import AUDIO_TAG_ENUM, format_transcript
 from .policy import PrivacyPolicy
 from .sync import (
@@ -1629,19 +1635,53 @@ def manage_recorder_watcher(
 
 
 
+@mcp.tool(
+    title="Manage Local-Only / Intranet Hosting & Sanctuary Dashboard",
+    description=(
+        "Inspect or control Roshi's Recorder MCP hosting exposure (`local_only` default vs opt-in "
+        "`intranet` LAN access), start/stop the built-in Sanctuary Status & Hosting Dashboard "
+        "(`https://roshi.recorder.local/`), or rotate the Intranet Bearer token. Never returns raw tokens."
+    ),
+    annotations=ToolAnnotations(
+        title="Manage Local-Only / Intranet Hosting & Sanctuary Dashboard",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def manage_hosting(
+    action: str = "status",
+    require_auth: bool = True,
+) -> dict[str, Any]:
+    """Manage Local-Only / Intranet hosting & Sanctuary Status Dashboard.
+
+    Args:
+        action: One of 'status', 'enable_intranet', 'disable_intranet', 'start', 'stop', 'rotate_token'.
+        require_auth: Require Bearer token authentication on non-loopback requests when enabling Intranet (default True).
+    """
+    return manage_hosting_action(action=action, require_auth=require_auth)
+
+
 # Roshi / TWiN ecosystem auto-registration (non-blocking; no-op if roshi-server-manager-mcp not installed)
 def _register_roshi_ecosystem() -> None:
     try:
         from .roshi_ecosystem import register_async
+
+        hcfg = load_hosting_config()
+        mode = hcfg.get("mode", "local_only")
+        port = int(hcfg.get("port", HOSTING_DEFAULT_PORT))
         register_async(
             server_id='roshi-recorder-mcp',
             name="Roshi's Recorder MCP",
             blurb='Google Recorder & local SHA-256 audio vault with transcript search, clips, and watch automations.',
             local_hostname='roshi.recorder.local',
-            port=None,
+            port=port,
+            bind_host=bind_host_for_mode(mode),
+            expected_exposure=mode,
             category='media',
             avatar_preset='media-wave',
-            health_url='',
+            health_url='https://roshi.recorder.local/api/v1/health',
         )
     except Exception:
         pass

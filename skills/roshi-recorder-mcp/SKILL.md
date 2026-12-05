@@ -52,6 +52,13 @@ Connects Antigravity (and any MCP client such as Claude Code, Claude Desktop, Op
 - **Safeguarded mutations**: `manage_sharing` and `delete_recording` default to `dry_run=True` (and `backup_before_delete=True`). Always confirm with the user before setting `dry_run=False`.
 - **Privacy policy**: `get_privacy_policy`, `manage_ignore_list`, `manage_redaction_rules` (`ssn`, `credit_card`, `email`, `phone`, `secrets`, `bank_account`, `ipv4`, custom terms/regexes, `action="test"`). Lock/unlock via CLI (`recorder-tool.ps1 policy lock`).
 
+## 7. Local-Only / Intranet (LAN) Hosting & Sanctuary Status Dashboard
+
+- **Default**: Runs over `stdio` in strict `local_only` mode.
+- **MCP tool**: `manage_hosting(action="status"|"enable_intranet"|"disable_intranet"|"start"|"stop"|"rotate_token", require_auth=True)` controls the built-in Sanctuary Status & Hosting Dashboard (`https://roshi.recorder.local/`) and syncs exposure with `roshi-server-manager-mcp` (`https://roshi.servers.local/`).
+- **CLI**: `roshi-recorder-cli hosting status|start|stop|enable-intranet|disable-intranet|rotate-token|serve [--mcp-http --intranet]`.
+- **Security**: Bearer auth (`rsh_...`, stored in `~/.roshi-recorder-mcp/hosting.json`) is enforced on all non-loopback requests in `intranet` mode; only masked previews (`rsh_...abcd`) are returned by status/tool outputs, and token reveal is strictly loopback-only.
+
 <!-- ROSHI-ECOSYSTEM-INTEGRATION -->
 <!-- ROSHI-AGENT-BOARD-HERMES-V2 -->
 ## Roshi / TWiN Ecosystem & Hostname (`https://roshi.recorder.local`)

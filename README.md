@@ -1,3 +1,5 @@
+<!-- mcp-name: io.github.RIAEvangelist/roshi-recorder-mcp -->
+
 <p align="center">
   <a href="https://riaevangelist.github.io/roshi-recorder-mcp/">
     <img src="assets/roshi-recorder-mcp-header.png" alt="Roshi's Recorder MCP — Google Recorder & SHA-256 Local Audio Vault MCP server" width="100%">
@@ -8,7 +10,7 @@
 
 <p align="center">
   <strong>Manage, Search, Play, Clip, Sync, Watch &amp; Archive Google Recorder (<code>recorder.google.com</code>) from Any AI</strong><br>
-  Antigravity Plugin &middot; Claude Code &amp; Desktop Plugin &middot; OpenAI Codex Plugin &middot; Open MCP 2.x Server &middot; Standalone CLI
+  Hermes &middot; Antigravity Plugin &middot; Claude Code &amp; Desktop Plugin &middot; OpenAI Codex Plugin &middot; Open MCP 2.x Server &middot; Standalone CLI
 </p>
 
 <p align="center">
@@ -21,11 +23,28 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.2.0-0E7490" alt="Version 0.2.0">
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-12d9c4?logo=python&logoColor=white" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/MCP-2.x%20stdio-12d9c4" alt="MCP 2.x stdio">
-  <img src="https://img.shields.io/badge/Antigravity%20%7C%20Claude%20%7C%20Codex-plugin-0E7490" alt="Multi-AI Plugin">
+  <img src="https://img.shields.io/badge/MCP-2.x%20stdio%20%2B%20HTTP-12d9c4" alt="MCP 2.x stdio + HTTP">
+  <img src="https://img.shields.io/badge/Hermes%20%7C%20Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20VS%20Code-plugin-0E7490" alt="Multi-AI Plugin">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-3A76F0" alt="Cross-platform">
   <img src="https://img.shields.io/badge/license-MIT-F5A623" alt="MIT License">
+  <a href="https://pypi.org/project/roshi-recorder-mcp/"><img src="https://img.shields.io/pypi/v/roshi-recorder-mcp?color=00897B&label=PyPI" alt="PyPI"></a>
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-recorder-mcp"><img src="https://img.shields.io/badge/MCP%20Registry-listed-38bdf8" alt="Official MCP Registry"></a>
 </p>
+
+<p align="center">
+  <strong>Directories &amp; Registries:</strong>
+  <a href="https://pypi.org/project/roshi-recorder-mcp/"><strong>PyPI</strong></a> &middot;
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-recorder-mcp"><strong>Official MCP Registry</strong></a> &middot;
+  <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp"><strong>Glama Directory</strong></a>
+</p>
+
+<p align="center">
+  <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp">
+    <img width="380" height="200" src="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp/badge" alt="Roshi's Recorder MCP on Glama" />
+  </a>
+</p>
+
+> **100% Local-First Software:** Installed and run locally on **your own machine, device, or private server** — never a cloud SaaS. All data, vaults, and credentials remain on hardware you control (defaults to `local_only`; optional Bearer-authenticated Intranet/LAN hosting is opt-in).
 
 ---
 
@@ -119,6 +138,7 @@ args = ["roshi-recorder-mcp"]
 | **Cloud organization, speaker naming & safeguarded sharing/deletion** | `rename_recording`, `manage_labels`, `rename_speaker`, `manage_sharing`, `delete_recording` |
 | **Lockable local privacy policy (ignore lists + PII/custom redaction)** | `get_privacy_policy`, `manage_ignore_list`, `manage_redaction_rules` |
 | **Declarative watch & trigger engine (added/updated/removed/matched)** | `manage_watch_rules`, `manage_recorder_watcher` |
+| **Local-Only / Intranet (LAN) hosting, Sanctuary Status Dashboard & Streamable HTTP MCP** | `manage_hosting` (`https://roshi.recorder.local/`) |
 
 ---
 
@@ -176,7 +196,21 @@ $env:ROSHI_ACCOUNT = "work"; .\recorder-tool.ps1 list --favorites
 .\recorder-tool.ps1 transcribe <recording_id> --profile court --precision bf16 --whisper
 .\recorder-tool.ps1 policy lock
 .\recorder-tool.ps1 watch daemon --interval 30
+.\recorder-tool.ps1 hosting status
+.\recorder-tool.ps1 hosting start
+.\recorder-tool.ps1 hosting enable-intranet
+.\recorder-tool.ps1 hosting disable-intranet
+.\recorder-tool.ps1 hosting rotate-token
+.\recorder-tool.ps1 hosting serve --mcp-http --intranet
 ```
+
+## Local-Only / Intranet Hosting & Sanctuary Status Dashboard (`https://roshi.recorder.local/`)
+
+Roshi's Recorder MCP runs over **`stdio`** by default in strict **`local_only`** mode, and includes an opt-in **Sanctuary Status & Hosting Dashboard** at `https://roshi.recorder.local/` plus optional **Streamable HTTP MCP** hosting for peer devices on your private LAN:
+
+- **MCP tool**: `manage_hosting(action="status"|"enable_intranet"|"disable_intranet"|"start"|"stop"|"rotate_token", require_auth=True)`
+- **Bearer Auth Guard**: Enabling `intranet` automatically generates an `rsh_...` Bearer token stored with `0600` permissions in `~/.roshi-recorder-mcp/hosting.json`. Non-loopback requests require `Authorization: Bearer <token>`, status calls expose only masked previews (`rsh_...abcd`), and token reveal is strictly loopback-only.
+- **Central Control Plane**: Automatically registers and syncs live exposure (`local_only` / `intranet`) with **Roshi's Server Manager** (`https://roshi.servers.local/`).
 
 ## License
 

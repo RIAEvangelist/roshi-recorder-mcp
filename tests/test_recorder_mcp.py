@@ -560,6 +560,7 @@ class TestMCPToolSurface(unittest.TestCase):
             "manage_sharing",
             "manage_watch_rules",
             "manage_recorder_watcher",
+            "manage_hosting",
         ):
             self.assertIn(expected, tools)
 
