@@ -42,6 +42,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_ref.add_argument("--account", default=None)
     p_ref.add_argument("--force", action="store_true")
 
+    # accounts
+    p_accts = sub.add_parser(
+        "accounts",
+        help="List, label, switch default, or remove connected Google Recorder accounts.",
+    )
+    accts_sub = p_accts.add_subparsers(dest="accts_cmd", required=True)
+    accts_sub.add_parser("list", help="List connected accounts with labels and default status.")
+
+    p_accts_def = accts_sub.add_parser("default", help="Set the active default Google Recorder account.")
+    p_accts_def.add_argument("account", help="Account alias, email, or custom label.")
+
+    p_accts_lbl = accts_sub.add_parser("label", help="Attach a custom label to an account.")
+    p_accts_lbl.add_argument("account", help="Account alias, email, or existing label.")
+    p_accts_lbl.add_argument("label", help="Custom label (e.g. 'personal', 'work', 'field').")
+
+    p_accts_unlbl = accts_sub.add_parser("unlabel", help="Remove a custom label from an account.")
+    p_accts_unlbl.add_argument("account", help="Account alias, email, or label.")
+    p_accts_unlbl.add_argument("label", help="Custom label to remove.")
+
+    p_accts_rm = accts_sub.add_parser(
+        "remove",
+        help="Disconnect an account (preserves all local vault audio files).",
+    )
+    p_accts_rm.add_argument("account", help="Account alias, email, or label to disconnect.")
+
     # list
     p_list = sub.add_parser("list", help="List recordings from cloud or local vault.")
     p_list.add_argument("--account", default=None)
@@ -196,6 +221,23 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.auth_cmd == "refresh":
             _emit(srv.refresh_account_session(account=args.account, force_headless_refresh=args.force))
+            return 0
+
+    if args.cmd == "accounts":
+        if args.accts_cmd == "list":
+            _emit(srv.manage_accounts(action="list"))
+            return 0
+        if args.accts_cmd == "default":
+            _emit(srv.manage_accounts(action="set_default", account=args.account))
+            return 0
+        if args.accts_cmd == "label":
+            _emit(srv.manage_accounts(action="add_label", account=args.account, label=args.label))
+            return 0
+        if args.accts_cmd == "unlabel":
+            _emit(srv.manage_accounts(action="remove_label", account=args.account, label=args.label))
+            return 0
+        if args.accts_cmd == "remove":
+            _emit(srv.manage_accounts(action="remove", account=args.account))
             return 0
 
     if args.cmd == "list":

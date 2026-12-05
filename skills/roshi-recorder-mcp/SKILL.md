@@ -11,7 +11,7 @@ Connects Antigravity (and any MCP client such as Claude Code, Claude Desktop, Op
 
 - **Diagnostics**: Call `recorder_doctor()` to inspect browser availability, FFmpeg, connected accounts, vault stats, watcher status, and `roshi-transcription-mcp` bridge readiness.
 - **Sign in once**: Call `connect_account(alias="personal", authuser=0)` to launch an isolated Chrome/Edge profile at `~/.roshi-recorder-mcp/accounts/<alias>/browser_profile` so the user can sign into `recorder.google.com` once. Subsequent session expirations refresh silently in headless mode (`refresh_account_session`).
-- **Multi-account**: Connect additional accounts with separate aliases and/or `authuser` indices (`?authuser=0`, `?authuser=1`, ...). Note that `recorder.google.com` uses `?authuser=N` (never `/u/N/`).
+- **Multi-account management & labels**: Connect additional accounts with separate aliases and/or `authuser` indices (`?authuser=0`, `?authuser=1`, ...; never `/u/N/`). Use `manage_accounts(action="list"|"set_default"|"add_label"|"remove_label"|"remove", account=..., label=...)` to attach custom labels (e.g. `"personal"`, `"work"`, `"field"`), switch defaults, or disconnect credentials without deleting local vault audio. Any tool's `account` parameter—or `ROSHI_ACCOUNT` / `AGY_ACCOUNT` env vars when `account` is omitted—matches by alias, email, or custom label (case-insensitive). Full CLI parity via `roshi-recorder-cli accounts list|default|label|unlabel|remove`.
 
 ## 2. Search, Read & Inspect Transcripts
 

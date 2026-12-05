@@ -14,12 +14,12 @@
 <p align="center">
   <a href="https://riaevangelist.github.io/roshi-recorder-mcp/"><strong>Documentation Site</strong></a> &middot;
   <a href="https://riaevangelist.github.io/roshi-recorder-mcp/workflows.html"><strong>Field &amp; Evidence Workflows</strong></a> &middot;
-  <a href="https://riaevangelist.github.io/roshi-recorder-mcp/tools.html"><strong>27 MCP Tools Reference</strong></a> &middot;
+  <a href="https://riaevangelist.github.io/roshi-recorder-mcp/tools.html"><strong>28 MCP Tools Reference</strong></a> &middot;
   <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp"><strong>GitHub Repository</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.1-0E7490" alt="Version 0.1.1">
+  <img src="https://img.shields.io/badge/version-0.2.0-0E7490" alt="Version 0.2.0">
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-12d9c4?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/MCP-2.x%20stdio-12d9c4" alt="MCP 2.x stdio">
   <img src="https://img.shields.io/badge/Antigravity%20%7C%20Claude%20%7C%20Codex-plugin-0E7490" alt="Multi-AI Plugin">
@@ -51,7 +51,7 @@ Google Recorder (`recorder.google.com`) has **no official public API** and only 
 agy plugin install RIAEvangelist/roshi-recorder-mcp
 ```
 
-Installs **all 27 MCP tools**, the **`roshi-recorder-mcp` skill**, and **bundled safety rules**, bootstrapping an isolated Python environment automatically on first launch via [`bootstrap_mcp.py`](./bootstrap_mcp.py).
+Installs **all 28 MCP tools**, the **`roshi-recorder-mcp` skill**, and **bundled safety rules**, bootstrapping an isolated Python environment automatically on first launch via [`bootstrap_mcp.py`](./bootstrap_mcp.py).
 
 ### Windows / macOS / Linux (local clone)
 
@@ -112,7 +112,7 @@ args = ["roshi-recorder-mcp"]
 
 | Capability | Tools |
 | --- | --- |
-| **Multi-account persistent Chrome/Edge auth + silent headless refresh** | `connect_account`, `list_accounts`, `refresh_account_session`, `recorder_doctor` |
+| **Multi-account persistent Chrome/Edge auth, custom labels, env selection & silent headless refresh** | `connect_account`, `list_accounts`, `manage_accounts`, `refresh_account_session`, `recorder_doctor` |
 | **Browse, read & search transcripts + audio tags (cloud + instant FTS5 vault)** | `list_recordings`, `get_recording`, `get_transcript`, `get_audio_tags`, `search_recordings`, `search_in_recording` |
 | **Crash-safe bulk sync, SHA-256 chain-of-custody & external audio import** | `download_recording`, `sync_recordings`, `import_local_recording`, `transcribe_recording` |
 | **Play full audio, jump to spoken phrases & cut MP3/WAV/M4A clips** | `play_recording`, `listen_to_section`, `extract_audio_clip` |
@@ -157,10 +157,17 @@ Run one-shot checks with `/schedule` or cron (`manage_recorder_watcher(action="r
 
 ## Standalone CLI Quick Reference
 
+All CLI commands work across Antigravity, Hermes, OpenClaw, Codex, Claude Code, and plain terminals. Target any account by **alias**, **email**, or **custom label** via `--account` or `ROSHI_ACCOUNT` / `AGY_ACCOUNT`:
+
 ```powershell
 .\recorder-tool.ps1 doctor
 .\recorder-tool.ps1 auth login --alias personal
-.\recorder-tool.ps1 list --favorites
+.\recorder-tool.ps1 accounts list
+.\recorder-tool.ps1 accounts label personal field
+.\recorder-tool.ps1 accounts default work
+.\recorder-tool.ps1 accounts unlabel personal field
+.\recorder-tool.ps1 accounts remove old-account
+$env:ROSHI_ACCOUNT = "work"; .\recorder-tool.ps1 list --favorites
 .\recorder-tool.ps1 sync --all
 .\recorder-tool.ps1 search "watch commander" --source both
 .\recorder-tool.ps1 listen <recording_id> --query "coercive control"

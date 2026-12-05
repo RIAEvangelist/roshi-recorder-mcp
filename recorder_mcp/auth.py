@@ -36,6 +36,23 @@ def slugify_account(name: str) -> str:
     return slug or "default"
 
 
+def _normalize_labels(labels: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Deduplicate and trim custom account labels (case-insensitive, preserving order)."""
+    if not labels:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in labels:
+        cleaned = str(raw).strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+    return out
+
+
 def compute_sapisidhash(
     cookie_value: str,
     origin: str = RECORDER_ORIGIN,
@@ -139,15 +156,19 @@ class AccountProfile:
     cookies_file: str = ""
     last_verified_at: str = ""
     last_sync_at: str = ""
+    labels: list[str] = field(default_factory=list)
+    is_default: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
-    def safe_dict(self) -> dict[str, Any]:
+    def safe_dict(self, *, is_default: bool | None = None) -> dict[str, Any]:
         """Return metadata safe to display to agents/users (zero credentials)."""
         cookies_path = Path(self.cookies_file) if self.cookies_file else None
         return {
             "alias": self.alias,
             "email": self.email,
             "authuser": self.authuser,
+            "labels": list(self.labels),
+            "is_default": self.is_default if is_default is None else bool(is_default),
             "first_party_api_url": self.first_party_api_url,
             "has_cookies": bool(cookies_path and cookies_path.exists()),
             "has_browser_profile": bool(self.profile_dir and Path(self.profile_dir).exists()),
@@ -186,22 +207,26 @@ class AccountStore:
             except OSError:
                 pass
 
+    def _resolve_default_alias(self, raw: dict[str, Any]) -> str | None:
+        accounts = raw.get("accounts", {})
+        default = raw.get("default_account")
+        if default and default in accounts:
+            return str(default)
+        keys = list(accounts.keys())
+        return keys[0] if keys else None
+
     def list_accounts(self) -> list[AccountProfile]:
         raw = self._load_raw()
+        default_alias = self._resolve_default_alias(raw)
         out: list[AccountProfile] = []
         for alias, info in raw.get("accounts", {}).items():
             if not isinstance(info, dict):
                 continue
-            out.append(self._from_dict(alias, info))
+            out.append(self._from_dict(alias, info, default_alias=default_alias))
         return out
 
     def get_default_alias(self) -> str | None:
-        raw = self._load_raw()
-        default = raw.get("default_account")
-        if default and default in raw.get("accounts", {}):
-            return str(default)
-        keys = list(raw.get("accounts", {}).keys())
-        return keys[0] if keys else None
+        return self._resolve_default_alias(self._load_raw())
 
     def get_account(self, account: str | None = None) -> AccountProfile:
         raw = self._load_raw()
@@ -211,30 +236,125 @@ class AccountStore:
                 "No Google Recorder accounts are connected yet. Call `connect_account(...)` "
                 "or run `roshi-recorder-cli auth login` to sign in once."
             )
-        target = account.strip() if account else self.get_default_alias()
+        default_alias = self._resolve_default_alias(raw)
+        explicit = account.strip() if account else ""
+        env_target = (
+            (os.environ.get("ROSHI_ACCOUNT") or "").strip()
+            or (os.environ.get("AGY_ACCOUNT") or "").strip()
+        )
+        target = explicit or env_target or default_alias
         if not target:
             raise LookupError("No default Google Recorder account configured.")
-        # Match by alias, slug, or email (case-insensitive)
+        # Match by alias or email (case-insensitive)
         low = target.lower()
         for alias, info in accounts.items():
+            if not isinstance(info, dict):
+                continue
             if alias.lower() == low or str(info.get("email", "")).lower() == low:
-                return self._from_dict(alias, info)
+                return self._from_dict(alias, info, default_alias=default_alias)
+        # Match by slugified alias
         slug = slugify_account(target)
-        if slug in accounts:
-            return self._from_dict(slug, accounts[slug])
-        available = [f"{a} ({i.get('email', '')})" for a, i in accounts.items()]
-        raise LookupError(f"Unknown account {account!r}. Connected accounts: {available}")
+        if slug in accounts and isinstance(accounts[slug], dict):
+            return self._from_dict(slug, accounts[slug], default_alias=default_alias)
+        # Match by custom label (case-insensitive)
+        for alias, info in accounts.items():
+            if not isinstance(info, dict):
+                continue
+            labels = _normalize_labels(info.get("labels"))
+            if any(lbl.lower() == low for lbl in labels):
+                return self._from_dict(alias, info, default_alias=default_alias)
+        available = [
+            f"{a} ({i.get('email', '')}" + (f", labels={i.get('labels')}" if i.get("labels") else "") + ")"
+            for a, i in accounts.items()
+            if isinstance(i, dict)
+        ]
+        raise LookupError(f"Unknown account {target!r}. Connected accounts: {available}")
+
+    def add_label(self, account: str, label: str) -> AccountProfile:
+        """Attach a custom label (e.g. 'personal', 'work', 'field') to an account."""
+        cleaned = label.strip()
+        if not cleaned:
+            raise ValueError("Label must be a non-empty string.")
+        profile = self.get_account(account)
+        raw = self._load_raw()
+        info = raw.get("accounts", {}).get(profile.alias)
+        if not isinstance(info, dict):
+            raise LookupError(f"Unknown account {account!r}.")
+        labels = _normalize_labels(list(info.get("labels", [])) + [cleaned])
+        info["labels"] = labels
+        self._save_raw(raw)
+        return self._from_dict(profile.alias, info, default_alias=self._resolve_default_alias(raw))
+
+    def remove_label(self, account: str, label: str) -> AccountProfile:
+        """Remove a custom label (case-insensitive) from an account."""
+        cleaned = label.strip()
+        if not cleaned:
+            raise ValueError("Label must be a non-empty string.")
+        profile = self.get_account(account)
+        raw = self._load_raw()
+        info = raw.get("accounts", {}).get(profile.alias)
+        if not isinstance(info, dict):
+            raise LookupError(f"Unknown account {account!r}.")
+        low = cleaned.lower()
+        info["labels"] = [
+            lbl for lbl in _normalize_labels(info.get("labels")) if lbl.lower() != low
+        ]
+        self._save_raw(raw)
+        return self._from_dict(profile.alias, info, default_alias=self._resolve_default_alias(raw))
+
+    def set_default_account(self, account: str) -> AccountProfile:
+        """Set the active default account (accepts alias, email, or custom label)."""
+        profile = self.get_account(account)
+        raw = self._load_raw()
+        accounts = raw.get("accounts", {})
+        if profile.alias not in accounts:
+            raise LookupError(f"Unknown account {account!r}.")
+        raw["default_account"] = profile.alias
+        self._save_raw(raw)
+        return self._from_dict(profile.alias, accounts[profile.alias], default_alias=profile.alias)
+
+    def remove_account(self, account: str) -> dict[str, Any]:
+        """Disconnect an account & clean up its local auth artifacts (NEVER deletes vault audio files)."""
+        profile = self.get_account(account)
+        raw = self._load_raw()
+        accounts = raw.get("accounts", {})
+        if profile.alias not in accounts:
+            raise LookupError(f"Unknown account {account!r}.")
+        accounts.pop(profile.alias, None)
+        if raw.get("default_account") == profile.alias:
+            raw["default_account"] = next(iter(accounts.keys()), None)
+        self._save_raw(raw)
+
+        # Clean up saved cookies/browser profile strictly inside self.accounts_dir; never touch vault audio.
+        acct_dir = (self.accounts_dir / profile.alias).resolve()
+        try:
+            acct_dir.relative_to(self.accounts_dir.resolve())
+            if acct_dir.exists() and acct_dir.is_dir():
+                shutil.rmtree(acct_dir, ignore_errors=True)
+        except ValueError:
+            pass
+
+        return {
+            "removed": profile.safe_dict(is_default=False),
+            "default_account": raw.get("default_account"),
+            "remaining_count": len(accounts),
+            "vault_preserved": True,
+        }
 
     def upsert_account(self, profile: AccountProfile, *, make_default: bool = False) -> AccountProfile:
         raw = self._load_raw()
         accounts = raw.setdefault("accounts", {})
         slug = slugify_account(profile.alias)
+        existing = accounts.get(slug) if isinstance(accounts.get(slug), dict) else {}
         acct_dir = self.accounts_dir / slug
         acct_dir.mkdir(parents=True, exist_ok=True)
         if not profile.profile_dir:
             profile.profile_dir = str(acct_dir / "browser_profile")
         if not profile.cookies_file:
             profile.cookies_file = str(acct_dir / "cookies.json")
+        cleaned_labels = _normalize_labels(
+            profile.labels if profile.labels else existing.get("labels", [])
+        )
         accounts[slug] = {
             "alias": slug,
             "email": profile.email,
@@ -246,12 +366,15 @@ class AccountStore:
             "cookies_file": profile.cookies_file,
             "last_verified_at": profile.last_verified_at,
             "last_sync_at": profile.last_sync_at,
+            "labels": cleaned_labels,
             "extra": profile.extra,
         }
         if make_default or not raw.get("default_account"):
             raw["default_account"] = slug
         self._save_raw(raw)
         profile.alias = slug
+        profile.labels = cleaned_labels
+        profile.is_default = raw.get("default_account") == slug
         return profile
 
     def save_cookies(self, profile: AccountProfile, cookies: list[dict[str, Any]]) -> Path:
@@ -284,7 +407,13 @@ class AccountStore:
                 out[str(item["name"])] = str(item["value"])
         return out
 
-    def _from_dict(self, alias: str, info: dict[str, Any]) -> AccountProfile:
+    def _from_dict(
+        self,
+        alias: str,
+        info: dict[str, Any],
+        *,
+        default_alias: str | None = None,
+    ) -> AccountProfile:
         return AccountProfile(
             alias=alias,
             email=str(info.get("email", "")),
@@ -300,6 +429,8 @@ class AccountStore:
             cookies_file=str(info.get("cookies_file", "")),
             last_verified_at=str(info.get("last_verified_at", "")),
             last_sync_at=str(info.get("last_sync_at", "")),
+            labels=_normalize_labels(info.get("labels")),
+            is_default=(alias == default_alias) if default_alias is not None else False,
             extra=dict(info.get("extra", {})) if isinstance(info.get("extra"), dict) else {},
         )
 

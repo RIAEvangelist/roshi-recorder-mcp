@@ -18,6 +18,7 @@ Capabilities:
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -99,8 +100,18 @@ def _ensure_local_audio_and_transcript(
     return rec, vault.load_transcript(rec["recording_id"])
 
 
+def _resolve_vault_account(account: str | None) -> str | None:
+    """Resolve an explicit account alias/email/label to its canonical alias for vault filters."""
+    if not account:
+        return None
+    try:
+        return store.get_account(account).alias
+    except LookupError:
+        return account
+
+
 # ----------------------------------------------------------------------
-# 1. Auth, Accounts & Diagnostics (4 tools)
+# 1. Auth, Accounts & Diagnostics (5 tools)
 # ----------------------------------------------------------------------
 
 
@@ -150,7 +161,10 @@ def recorder_doctor() -> dict[str, Any]:
 
 @mcp.tool(
     title="List Connected Accounts",
-    description="List all configured Google Recorder account profiles (safe metadata only — never returns cookies).",
+    description=(
+        "List all configured Google Recorder account profiles with custom labels and default status "
+        "(safe metadata only — never returns cookies)."
+    ),
     annotations=ToolAnnotations(
         title="List Connected Accounts",
         read_only_hint=True,
@@ -160,13 +174,84 @@ def recorder_doctor() -> dict[str, Any]:
     ),
 )
 def list_accounts() -> dict[str, Any]:
-    """List connected Google Recorder accounts and the active default alias."""
-    accounts = [a.safe_dict() for a in store.list_accounts()]
+    """List connected Google Recorder accounts, labels, active default, and env override."""
+    default_alias = store.get_default_alias()
+    accounts = [a.safe_dict(is_default=(a.alias == default_alias)) for a in store.list_accounts()]
+    env_override = (
+        (os.environ.get("ROSHI_ACCOUNT") or "").strip()
+        or (os.environ.get("AGY_ACCOUNT") or "").strip()
+        or None
+    )
     return {
-        "default_account": store.get_default_alias(),
+        "default_account": default_alias,
+        "env_account": env_override,
         "count": len(accounts),
         "accounts": accounts,
     }
+
+
+@mcp.tool(
+    title="Manage Connected Accounts",
+    description=(
+        "Manage connected Google Recorder accounts: `action='list'` (safe metadata with labels & default), "
+        "`action='set_default'` (switch active default account), `action='add_label'` / `action='remove_label'` "
+        "(attach/remove custom labels like 'personal', 'work', or 'field' for lookup via `account`, "
+        "`ROSHI_ACCOUNT`, or `AGY_ACCOUNT`), or `action='remove'` (disconnect account credentials while "
+        "preserving all local vault audio files)."
+    ),
+    annotations=ToolAnnotations(
+        title="Manage Connected Accounts",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def manage_accounts(
+    action: str = "list",
+    account: str | None = None,
+    label: str | None = None,
+) -> dict[str, Any]:
+    """List, label, switch default, or disconnect Google Recorder accounts (never deletes vault audio)."""
+    act = action.strip().lower()
+    if act == "list":
+        return list_accounts()
+    if act == "set_default":
+        if not account:
+            raise ValueError("action='set_default' requires `account`.")
+        prof = store.set_default_account(account)
+        return {
+            "status": "default_updated",
+            "default_account": prof.alias,
+            "account": prof.safe_dict(is_default=True),
+        }
+    if act == "add_label":
+        if not account or not label:
+            raise ValueError("action='add_label' requires `account` and `label`.")
+        prof = store.add_label(account, label)
+        return {
+            "status": "label_added",
+            "label": label.strip(),
+            "account": prof.safe_dict(),
+        }
+    if act == "remove_label":
+        if not account or not label:
+            raise ValueError("action='remove_label' requires `account` and `label`.")
+        prof = store.remove_label(account, label)
+        return {
+            "status": "label_removed",
+            "label": label.strip(),
+            "account": prof.safe_dict(),
+        }
+    if act == "remove":
+        if not account:
+            raise ValueError("action='remove' requires `account`.")
+        res = store.remove_account(account)
+        return {
+            "status": "account_removed",
+            **res,
+        }
+    raise ValueError("action must be one of: list, set_default, add_label, remove_label, remove.")
 
 
 @mcp.tool(
@@ -283,7 +368,7 @@ def list_recordings(
     if src == "vault":
         lbl = "favorite" if favorites_only else label
         recs = vault.list_recordings(
-            account=account,
+            account=_resolve_vault_account(account),
             label=lbl,
             since=since,
             until=until,
@@ -560,7 +645,7 @@ def search_recordings(
     if src in ("vault", "both"):
         vault_hits = vault.search_vault(
             query,
-            account=account,
+            account=_resolve_vault_account(account),
             since=since,
             until=until,
             label=label,

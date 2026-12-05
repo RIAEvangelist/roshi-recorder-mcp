@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
+import os
 import struct
 import tempfile
 import unittest
 import wave
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import recorder_mcp
+from recorder_mcp import cli as recorder_cli
 from recorder_mcp.audio import compute_sha256, extract_clip, find_ffmpeg, resolve_section_window
 from recorder_mcp.auth import (
     RECORDER_ORIGIN,
@@ -206,6 +211,170 @@ class TestAuthAndSecurity(unittest.TestCase):
             self.assertNotIn("super_secret_cookie_val", serialized)
             self.assertNotIn("other_secret", serialized)
             self.assertTrue(res["account"]["has_cookies"])
+            self.assertEqual(res["account"]["labels"], [])
+            self.assertTrue(res["account"]["is_default"])
+
+    def test_multi_account_labels_env_default_and_safe_removal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            store = AccountStore(config_dir=base / "cfg")
+            pol = PrivacyPolicy(path=base / "cfg" / "policy.json")
+            vault = RecordingsVault(vault_dir=base / "vault", policy=pol)
+
+            # Create two accounts with cookies
+            p1 = store.upsert_account(AccountProfile(alias="personal", email="roshi.personal@example.com"))
+            store.save_cookies(p1, [{"name": "SAPISID", "value": "secret_personal_cookie"}])
+            p2 = store.upsert_account(AccountProfile(alias="work", email="roshi.work@example.com"))
+            store.save_cookies(p2, [{"name": "SAPISID", "value": "secret_work_cookie"}])
+
+            # Import audio into vault under "personal" to verify removal never deletes vault audio
+            wav_src = _make_wav(base / "vault_keep.wav", duration_sec=1.0)
+            imported = vault.import_local_audio(wav_src, title="Keep Me", account="personal")
+            vault_audio = Path(imported["audio_path"])
+            self.assertTrue(vault_audio.exists())
+
+            # Default is first account
+            self.assertEqual(store.get_default_alias(), "personal")
+            listed = [a.safe_dict() for a in store.list_accounts()]
+            by_alias = {a["alias"]: a for a in listed}
+            self.assertTrue(by_alias["personal"]["is_default"])
+            self.assertFalse(by_alias["work"]["is_default"])
+
+            # Labels: add, dedupe case-insensitively, persist in accounts.json, preserve on re-upsert
+            updated = store.add_label("personal", "Field")
+            self.assertEqual(updated.labels, ["Field"])
+            updated = store.add_label("personal", "field")  # case-insensitive dedupe
+            self.assertEqual(updated.labels, ["Field"])
+            updated = store.add_label("roshi.work@example.com", "Office")
+            self.assertEqual(updated.labels, ["Office"])
+
+            raw_json = json.loads(store.accounts_file.read_text(encoding="utf-8"))
+            self.assertEqual(raw_json["accounts"]["personal"]["labels"], ["Field"])
+            self.assertEqual(raw_json["accounts"]["work"]["labels"], ["Office"])
+
+            # Re-upserting account without labels preserves existing labels
+            store.upsert_account(AccountProfile(alias="personal", email="roshi.personal@example.com"))
+            self.assertEqual(store.get_account("personal").labels, ["Field"])
+
+            # Lookup by alias, email, and custom label (case-insensitive)
+            self.assertEqual(store.get_account("PERSONAL").alias, "personal")
+            self.assertEqual(store.get_account("ROSHI.WORK@EXAMPLE.COM").alias, "work")
+            self.assertEqual(store.get_account("field").alias, "personal")
+            self.assertEqual(store.get_account("OFFICE").alias, "work")
+
+            # Env variable resolution: explicit > ROSHI_ACCOUNT > AGY_ACCOUNT > default
+            with patch.dict(os.environ, {"ROSHI_ACCOUNT": "", "AGY_ACCOUNT": ""}, clear=False):
+                self.assertEqual(store.get_account().alias, "personal")
+
+            with patch.dict(os.environ, {"ROSHI_ACCOUNT": "", "AGY_ACCOUNT": "office"}, clear=False):
+                self.assertEqual(store.get_account().alias, "work")
+                self.assertEqual(store.get_account("field").alias, "personal")
+
+            with patch.dict(os.environ, {"ROSHI_ACCOUNT": "field", "AGY_ACCOUNT": "office"}, clear=False):
+                self.assertEqual(store.get_account().alias, "personal")
+
+            # Switch default account via custom label
+            new_def = store.set_default_account("office")
+            self.assertEqual(new_def.alias, "work")
+            self.assertTrue(new_def.is_default)
+            self.assertEqual(store.get_default_alias(), "work")
+
+            # Remove label (case-insensitive)
+            unlabeled = store.remove_label("work", "OFFICE")
+            self.assertEqual(unlabeled.labels, [])
+            with self.assertRaises(LookupError):
+                store.get_account("office")
+
+            # Empty label validation
+            with self.assertRaises(ValueError):
+                store.add_label("personal", "   ")
+            with self.assertRaises(ValueError):
+                store.remove_label("personal", "")
+
+            # Remove account by label: deletes credentials, never touches vault audio, updates default
+            store.set_default_account("personal")
+            removed = store.remove_account("field")
+            self.assertEqual(removed["removed"]["alias"], "personal")
+            self.assertEqual(removed["default_account"], "work")
+            self.assertEqual(removed["remaining_count"], 1)
+            self.assertTrue(removed["vault_preserved"])
+            self.assertNotIn("secret_personal_cookie", json.dumps(removed))
+            self.assertFalse(Path(p1.cookies_file).exists())
+            self.assertTrue(vault_audio.exists())
+
+    def test_manage_accounts_mcp_tool_and_cli_parity(self) -> None:
+        from recorder_mcp import server as srv
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            tmp_store = AccountStore(config_dir=base / "cfg")
+            p1 = tmp_store.upsert_account(AccountProfile(alias="acct_one", email="one@example.com"))
+            tmp_store.save_cookies(p1, [{"name": "SAPISID", "value": "raw_secret_1"}])
+            p2 = tmp_store.upsert_account(AccountProfile(alias="acct_two", email="two@example.com"))
+            tmp_store.save_cookies(p2, [{"name": "SAPISID", "value": "raw_secret_2"}])
+
+            with patch.object(srv, "store", tmp_store), patch.dict(
+                os.environ, {"ROSHI_ACCOUNT": "", "AGY_ACCOUNT": "primary"}, clear=False
+            ):
+                # MCP list_accounts & manage_accounts(action="list")
+                listed = srv.list_accounts()
+                self.assertEqual(listed["count"], 2)
+                self.assertEqual(listed["default_account"], "acct_one")
+                self.assertEqual(listed["env_account"], "primary")
+                self.assertNotIn("raw_secret_1", json.dumps(listed))
+                self.assertNotIn("raw_secret_2", json.dumps(listed))
+                self.assertTrue(any(a["alias"] == "acct_one" and a["is_default"] for a in listed["accounts"]))
+
+                # MCP manage_accounts add_label / set_default / remove_label / remove
+                add_res = srv.manage_accounts(action="add_label", account="acct_two", label="Work")
+                self.assertEqual(add_res["status"], "label_added")
+                self.assertEqual(add_res["account"]["labels"], ["Work"])
+
+                def_res = srv.manage_accounts(action="set_default", account="work")
+                self.assertEqual(def_res["status"], "default_updated")
+                self.assertEqual(def_res["default_account"], "acct_two")
+                self.assertTrue(def_res["account"]["is_default"])
+
+                rm_lbl_res = srv.manage_accounts(action="remove_label", account="acct_two", label="work")
+                self.assertEqual(rm_lbl_res["status"], "label_removed")
+                self.assertEqual(rm_lbl_res["account"]["labels"], [])
+
+                with self.assertRaises(ValueError):
+                    srv.manage_accounts(action="unknown_action")
+                with self.assertRaises(ValueError):
+                    srv.manage_accounts(action="set_default")
+                with self.assertRaises(ValueError):
+                    srv.manage_accounts(action="add_label", account="acct_one")
+
+                # CLI `accounts` subcommand group parity
+                def _run_cli(argv: list[str]) -> dict:
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        rc = recorder_cli.main(argv)
+                    self.assertEqual(rc, 0)
+                    return json.loads(buf.getvalue())
+
+                cli_lbl = _run_cli(["accounts", "label", "acct_one", "Field"])
+                self.assertEqual(cli_lbl["status"], "label_added")
+                self.assertEqual(cli_lbl["account"]["labels"], ["Field"])
+
+                cli_def = _run_cli(["accounts", "default", "field"])
+                self.assertEqual(cli_def["status"], "default_updated")
+                self.assertEqual(cli_def["default_account"], "acct_one")
+
+                cli_list = _run_cli(["accounts", "list"])
+                self.assertEqual(cli_list["default_account"], "acct_one")
+                self.assertEqual(cli_list["count"], 2)
+                self.assertNotIn("raw_secret_1", json.dumps(cli_list))
+
+                cli_unlbl = _run_cli(["accounts", "unlabel", "acct_one", "field"])
+                self.assertEqual(cli_unlbl["status"], "label_removed")
+                self.assertEqual(cli_unlbl["account"]["labels"], [])
+
+                cli_rm = _run_cli(["accounts", "remove", "acct_two"])
+                self.assertEqual(cli_rm["status"], "account_removed")
+                self.assertEqual(cli_rm["remaining_count"], 1)
+                self.assertTrue(cli_rm["vault_preserved"])
 
 
 class TestPrivacyPolicy(unittest.TestCase):
@@ -366,13 +535,16 @@ class TestVaultAudioSyncAndWatcher(unittest.TestCase):
 
 
 class TestMCPToolSurface(unittest.TestCase):
-    def test_all_27_mcp_tools_registered_and_safeguarded(self) -> None:
+    def test_all_28_mcp_tools_registered_and_safeguarded(self) -> None:
         from recorder_mcp import server as srv
 
+        self.assertEqual(recorder_mcp.__version__, "0.2.0")
         tools = list(srv.mcp._tool_manager._tools.keys())
-        self.assertGreaterEqual(len(tools), 27)
+        self.assertGreaterEqual(len(tools), 28)
         for expected in (
             "recorder_doctor",
+            "list_accounts",
+            "manage_accounts",
             "connect_account",
             "list_recordings",
             "get_transcript",

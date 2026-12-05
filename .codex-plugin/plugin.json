@@ -1,6 +1,6 @@
 {
   "name": "roshi-recorder-mcp",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Google Recorder (recorder.google.com) & local SHA-256 audio vault MCP server and workflow skill: search transcripts, play or clip any section, bulk sync across accounts, watch for new/removed recordings with automated triggers, and hand off audio to local GPU transcription.",
   "author": {
     "name": "RIAEvangelist (Brandon Nozaki Miller)",

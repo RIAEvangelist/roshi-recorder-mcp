@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>27 MCP Tools — Roshi's Recorder MCP</title>
+  <title>28 MCP Tools — Roshi's Recorder MCP</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -19,14 +19,14 @@
         <a href="workflows.html">Watch &amp; Workflows</a>
         <a href="transcription.html">GPU Transcription</a>
         <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html" aria-current="page">27 Tools</a>
+        <a href="tools.html" aria-current="page">28 Tools</a>
         <a href="cli.html">CLI &amp; Setup</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <h1>All 27 MCP Tools</h1>
+    <h1>All 28 MCP Tools</h1>
     <p class="lead">Filter tools by keyword, category, or capability.</p>
     <input id="tool-filter" class="filter-input" type="search" placeholder="Filter tools (e.g. watch, clip, privacy, sync, share)...">
 
@@ -36,7 +36,8 @@
       </thead>
       <tbody>
         <tr data-tool-row><td><code>recorder_doctor</code></td><td>Auth &amp; Health</td><td>Inspect browser, Playwright, FFmpeg, accounts, local vault, privacy lock, watcher &amp; transcription bridge.</td></tr>
-        <tr data-tool-row><td><code>list_accounts</code></td><td>Auth &amp; Health</td><td>List configured Google Recorder accounts (zero cookie exposure).</td></tr>
+        <tr data-tool-row><td><code>list_accounts</code></td><td>Auth &amp; Health</td><td>List configured Google Recorder accounts with custom labels, default flag, and active env override (zero cookie exposure).</td></tr>
+        <tr data-tool-row><td><code>manage_accounts</code></td><td>Auth &amp; Health</td><td>Switch default account, add/remove custom labels (for lookup via <code>account</code>, <code>ROSHI_ACCOUNT</code>, or <code>AGY_ACCOUNT</code>), or disconnect an account while preserving local vault audio.</td></tr>
         <tr data-tool-row><td><code>connect_account</code></td><td>Auth &amp; Health</td><td>Sign into <code>recorder.google.com</code> once in an isolated Chrome/Edge profile or import session cookies.</td></tr>
         <tr data-tool-row><td><code>refresh_account_session</code></td><td>Auth &amp; Health</td><td>Verify via <code>/clientconfig</code> or silently refresh cookies headlessly.</td></tr>
         <tr data-tool-row><td><code>list_recordings</code></td><td>Browse &amp; Search</td><td>List cloud or local vault recordings with favorites, labels, date ranges, and pagination.</td></tr>
