@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy &amp; Vault — Roshi's Recorder MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Privacy Policy &amp; Chain-of-Custody</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="capabilities.html">Capabilities</a>
+        <a href="workflows.html">Watch &amp; Workflows</a>
+        <a href="transcription.html">GPU Transcription</a>
+        <a href="privacy.html" aria-current="page">Privacy &amp; Vault</a>
+        <a href="tools.html">27 Tools</a>
+        <a href="cli.html">CLI &amp; Setup</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Privacy Policy &amp; Evidentiary Integrity</h1>
+    <p class="lead">Built for both private personal notes and sensitive evidentiary archives, with zero credential exposure and non-destructive local preservation.</p>
+
+    <section class="grid">
+      <article class="card">
+        <h3>SHA-256 Chain-of-Custody</h3>
+        <p>Every downloaded or imported recording gets an immutable SHA-256 digest and embedded <code>ffprobe</code> creation timestamp written into <code>manifest.json</code> and <code>vault.db</code>.</p>
+      </article>
+      <article class="card">
+        <h3>Remote-Deletion Shield</h3>
+        <p>When a recording disappears from <code>recorder.google.com</code>, sync and watcher jobs never erase your local copy — they stamp <code>deleted_remotely_at</code> and fire a <code>recording_removed</code> event.</p>
+      </article>
+      <article class="card">
+        <h3>Strict Ignore List &amp; PII Redaction</h3>
+        <p>Block accounts, recording IDs, titles, labels, keywords, or regexes from all AI tools. Redact SSNs, Luhn-checked cards, emails, phones, secrets, IPs, and custom terms automatically.</p>
+      </article>
+      <article class="card">
+        <h3>CLI-Only Policy Lock</h3>
+        <p>Run <code>.\recorder-tool.ps1 policy lock</code> so MCP tools can still add protections but cannot remove ignore entries or weaken redaction until unlocked from your terminal.</p>
+      </article>
+    </section>
+
+    <div class="callout">
+      <strong>Safeguarded Cloud Mutations:</strong> <code>delete_recording</code> (with <code>backup_before_delete=True</code>) and <code>manage_sharing</code> mutations default to <code>dry_run=True</code>, and Google session cookies are stored strictly inside <code>~/.roshi-recorder-mcp/</code> and never returned in tool responses.
+    </div>
+  </main>
+
+  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <script src="app.js"></script>
+</body>
+</html>

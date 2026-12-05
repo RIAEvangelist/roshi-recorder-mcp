@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Capabilities — Roshi's Recorder MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Core Capabilities &amp; Architecture</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="capabilities.html" aria-current="page">Capabilities</a>
+        <a href="workflows.html">Watch &amp; Workflows</a>
+        <a href="transcription.html">GPU Transcription</a>
+        <a href="privacy.html">Privacy &amp; Vault</a>
+        <a href="tools.html">27 Tools</a>
+        <a href="cli.html">CLI &amp; Setup</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Core Capabilities</h1>
+    <p class="lead">Built directly on Google Recorder's real backend RPCs (<code>pixelrecorder-pa.clients6.google.com</code>) — no brittle DOM clicking or manual one-by-one downloads.</p>
+
+    <section class="grid">
+      <article class="card">
+        <h3>Multi-Account Direct RPC + Silent Refresh</h3>
+        <p>Sign into Chrome/Edge once per profile. Uses <code>SAPISIDHASH</code> signing and <code>?authuser=N</code> indices with automatic headless cookie refresh on HTTP 401.</p>
+      </article>
+      <article class="card">
+        <h3>Hybrid Cloud + Offline FTS5 Search</h3>
+        <p>Query Google's server search (including audio tags like <code>SPEECH</code>, <code>TELEPHONE</code>, <code>LAUGHTER</code>, <code>MUSIC</code>) or search offline with regex, speaker filters, date ranges, and &plusmn;N surrounding turns.</p>
+      </article>
+      <article class="card">
+        <h3>Listen to Any Section &amp; Cut Clips</h3>
+        <p>Pass a timestamp (<code>01:10</code>&ndash;<code>01:35</code>), speaker turn index, or spoken phrase to <code>listen_to_section</code> or <code>extract_audio_clip</code> for instant <code>.mp3</code>/<code>.wav</code>/<code>.m4a</code> clips.</p>
+      </article>
+      <article class="card">
+        <h3>Cloud Organization &amp; Speaker Naming</h3>
+        <p>Rename recordings, toggle favorites/labels, rename diarized speakers (<code>EditingService/RenameSpeaker</code>), and manage sharing or deletions with mandatory <code>dry_run=True</code> confirmation gates.</p>
+      </article>
+    </section>
+
+    <div class="callout">
+      <strong>Can you upload external audio to <code>recorder.google.com</code>?</strong>
+      No — Google Recorder's web backend exposes <code>PlaybackService</code> and <code>EditingService</code> only; cloud uploads are restricted to the native Pixel app.
+      Use <code>import_local_recording</code> to ingest <code>.m4a</code>, <code>.mp3</code>, <code>.wav</code>, <code>.flac</code>, or <code>.ogg</code> files from any device into your unified local vault so they get the exact same search, clipping, playback, and GPU transcription tools.
+    </div>
+  </main>
+
+  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <script src="app.js"></script>
+</body>
+</html>

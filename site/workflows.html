@@ -15,9 +15,12 @@
       </a>
       <nav class="site-nav" aria-label="Primary">
         <a href="index.html">Overview</a>
-        <a href="workflows.html" aria-current="page">Field &amp; Evidence Workflows</a>
-        <a href="tools.html">27 MCP Tools</a>
-        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp">GitHub</a>
+        <a href="capabilities.html">Capabilities</a>
+        <a href="workflows.html" aria-current="page">Watch &amp; Workflows</a>
+        <a href="transcription.html">GPU Transcription</a>
+        <a href="privacy.html">Privacy &amp; Vault</a>
+        <a href="tools.html">27 Tools</a>
+        <a href="cli.html">CLI &amp; Setup</a>
       </nav>
     </div>
   </header>
@@ -34,7 +37,9 @@
      name="Auto-archive &amp; transcribe field audio",
      rule_action="transcribe",
      event_types=["recording_added"],
-     transcribe_profile="dual"
+     transcribe_profile="court",
+     transcribe_precision="bf16",
+     transcribe_include_whisper=True
    )
 3. manage_recorder_watcher(action="start", poll_interval_seconds=30)</code></pre>
 

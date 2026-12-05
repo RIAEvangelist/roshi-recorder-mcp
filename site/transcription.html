@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Transcription — Roshi's Recorder MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Local GPU Transcription Bridge</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="capabilities.html">Capabilities</a>
+        <a href="workflows.html">Watch &amp; Workflows</a>
+        <a href="transcription.html" aria-current="page">GPU Transcription</a>
+        <a href="privacy.html">Privacy &amp; Vault</a>
+        <a href="tools.html">27 Tools</a>
+        <a href="cli.html">CLI &amp; Setup</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Local GPU Transcription Quality Controls</h1>
+    <p class="lead">
+      Upgrade Google Recorder's rough draft transcripts using <a href="https://riaevangelist.github.io/roshi-transcription-mcp/"><u>Roshi's Transcription MCP</u></a>
+      (NVIDIA Nemotron-3-Diarization + Whisper <code>large-v3</code> / Parakeet TDT v3 / Nemotron-3.5) with full per-job quality control.
+    </p>
+
+    <h2>Quality Parameters</h2>
+    <table>
+      <thead><tr><th>Parameter</th><th>Options</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>profile</code></td><td><code>fast</code> | <code>dual</code> | <code>court</code></td><td>Choose speed vs. dual-model cross-check vs. full stereo L/R court-grade multi-pass.</td></tr>
+        <tr><td><code>precision</code></td><td><code>auto</code> | <code>f32</code> | <code>bf16</code> | <code>f16</code> | <code>q8_0</code> | <code>q6_k</code> | <code>q4_k</code></td><td>Control exact GPU quantization &amp; numeric precision.</td></tr>
+        <tr><td><code>include_whisper</code></td><td><code>True</code> / <code>False</code></td><td>Include local OpenAI Whisper <code>large-v3</code> pass alongside NeMoSpeech models.</td></tr>
+        <tr><td><code>roster</code> / <code>label_style</code></td><td><code>court_standard</code> | <code>title_and_name</code> | <code>name_only</code> | <code>title_only</code></td><td>Boost proper nouns and identify speakers by name, title, or both.</td></tr>
+        <tr><td><code>update_vault_transcript</code></td><td><code>True</code> <em>(default)</em></td><td>Backfills the upgraded speaker-diarized turns into SQLite FTS5 while preserving Google's original draft in <code>google_transcript.json</code>.</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Example (MCP &amp; CLI)</h2>
+    <pre><code>transcribe_recording(
+  recording_id="&lt;id&gt;",
+  profile="court",
+  precision="bf16",
+  include_whisper=True,
+  roster=["Brandon Miller", "Officer Smith"],
+  label_style="title_and_name"
+)</code></pre>
+  </main>
+
+  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLI &amp; Setup — Roshi's Recorder MCP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="index.html">
+        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <span><strong>Roshi's Recorder MCP</strong><small>Multi-AI Setup &amp; Standalone CLI</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="capabilities.html">Capabilities</a>
+        <a href="workflows.html">Watch &amp; Workflows</a>
+        <a href="transcription.html">GPU Transcription</a>
+        <a href="privacy.html">Privacy &amp; Vault</a>
+        <a href="tools.html">27 Tools</a>
+        <a href="cli.html" aria-current="page">CLI &amp; Setup</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Multi-AI Setup &amp; Standalone CLI</h1>
+    <p class="lead">Run natively inside Google Antigravity, Claude Code/Desktop, OpenAI Codex, Cursor, Docker — or directly from your terminal with no AI client required.</p>
+
+    <h2>Supported Deployment Targets</h2>
+    <table>
+      <thead><tr><th>Client / Platform</th><th>Integration</th><th>Install</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Google Antigravity</strong></td><td>Native Plugin (MCP + Skill + Rules)</td><td><code>agy plugin install RIAEvangelist/roshi-recorder-mcp</code></td></tr>
+        <tr><td><strong>Claude Code &amp; Desktop</strong></td><td><code>.claude-plugin/</code> or <code>uvx</code></td><td><code>claude mcp add roshi-recorder-mcp -- uvx roshi-recorder-mcp</code></td></tr>
+        <tr><td><strong>OpenAI Codex</strong></td><td><code>.codex-plugin/</code> or <code>uvx</code></td><td><code>[mcp_servers.roshi-recorder-mcp]</code> in <code>~/.codex/config.toml</code></td></tr>
+        <tr><td><strong>Cursor / Windsurf / Gemini CLI</strong></td><td>Standard MCP 2.x stdio</td><td><code>command: "uvx"</code>, <code>args: ["roshi-recorder-mcp"]</code></td></tr>
+        <tr><td><strong>Docker / Glama</strong></td><td>Containerized stdio server</td><td><code>docker build -t roshi-recorder-mcp .</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2>Standalone CLI Commands</h2>
+    <pre><code>.\recorder-tool.ps1 doctor
+.\recorder-tool.ps1 auth login --alias personal
+.\recorder-tool.ps1 sync --all
+.\recorder-tool.ps1 search "watch commander" --source both
+.\recorder-tool.ps1 listen &lt;recording_id&gt; --query "coercive control"
+.\recorder-tool.ps1 clip &lt;recording_id&gt; --start 01:10 --end 01:35 --format mp3
+.\recorder-tool.ps1 import-local "C:\path\to\memo.m4a" --tag field-note
+.\recorder-tool.ps1 transcribe &lt;recording_id&gt; --profile court --precision bf16 --whisper
+.\recorder-tool.ps1 policy lock
+.\recorder-tool.ps1 watch daemon --interval 30</code></pre>
+  </main>
+
+  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           for REQUIRED_PATH in \
-            site/index.html site/workflows.html site/tools.html \
+            site/index.html site/capabilities.html site/workflows.html site/transcription.html site/privacy.html site/tools.html site/cli.html \
             site/styles.css \
             site/app.js \
             site/.nojekyll \

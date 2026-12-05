@@ -166,7 +166,7 @@ Run one-shot checks with `/schedule` or cron (`manage_recorder_watcher(action="r
 .\recorder-tool.ps1 listen <recording_id> --query "coercive control"
 .\recorder-tool.ps1 clip <recording_id> --start 01:10 --end 01:35 --format mp3
 .\recorder-tool.ps1 import-local "C:\path\to\voice_memo.m4a" --tag field-note
-.\recorder-tool.ps1 transcribe <recording_id> --profile court
+.\recorder-tool.ps1 transcribe <recording_id> --profile court --precision bf16 --whisper
 .\recorder-tool.ps1 policy lock
 .\recorder-tool.ps1 watch daemon --interval 30
 ```

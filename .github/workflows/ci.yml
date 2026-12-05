@@ -42,8 +42,12 @@ jobs:
         run: |
           python -c "import json; [json.load(open(p)) for p in ['plugin.json','mcp_config.json','.mcp.json','server.json','glama.json','.claude-plugin/plugin.json','.claude-plugin/mcp.json','.claude-plugin/marketplace.json','.codex-plugin/plugin.json','.agents/plugins/marketplace.json']]; print('All manifests valid')"
           test -f site/index.html
+          test -f site/capabilities.html
           test -f site/workflows.html
+          test -f site/transcription.html
+          test -f site/privacy.html
           test -f site/tools.html
+          test -f site/cli.html
           test -f site/styles.css
           test -f site/app.js
           test -f site/.nojekyll
