@@ -745,9 +745,10 @@ _SELF_INTRO_RE = re.compile(
     r"((?:Officer|Detective|Sergeant|Sgt\.?|Lieutenant|Lt\.?|Doctor|Dr\.?|Judge|Commissioner|Attorney|Counselor|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z]{2,18}(?:\s+[A-Z][a-z'-]{2,18})?|[A-Z][a-z]{2,18}(?:\s+[A-Z][a-z'-]{2,18})?)\b"
 )
 _DIRECT_ADDR_RE = re.compile(
-    r"(?:^|[.!?]\s+|\b(?:(?:hello|hi|hey)(?:,?\s+(?:hey|hi|there))?|okay|ok|well|listen|thank\s+you|thanks|sorry|please),?\s+)"
+    r"(?:\b(?:(?:hello|hi|hey)(?:,?\s+(?:hey|hi|there))?|thank\s+you|thanks|listen|sorry|please),?\s+"
     r"((?:Officer|Detective|Sergeant|Sgt\.?|Doctor|Dr\.?|Judge|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z'-]{2,18}|[A-Z][a-z'-]{2,18})"
-    r"(?=[,!?]|\s+(?:how|can|could|will|would|did|do|are|you|please|I)\b|$)"
+    r"(?=[,!?.\s]|$)"
+    r"|,\s+([A-Z][a-z'-]{2,18})[?!](?:\s|$))"
 )
 _ROLE_CONTEXT_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(court (?:is in|of) recess|this court (?:finds|orders|denies|grants)|on today's calendar|temporary judge)\b", re.I), "Judge / The Court"),
@@ -768,6 +769,15 @@ _NON_NAME_WORDS = {
     "july", "august", "september", "october", "november", "december", "well", "hey", "hello", "hi",
     "thanks", "thank", "please", "listen", "everyone", "anybody", "someone", "nothing", "everything",
     "better", "worse", "happy", "glad", "afraid", "scared", "tired", "busy", "free", "open",
+    "yeah", "yep", "yup", "nope", "nah", "yes", "no", "uh", "um", "uhh", "hmm", "mhm", "huh",
+    "wow", "oh", "ah", "man", "dude", "bro", "guy", "guys", "folks", "sir", "maam", "honestly",
+    "seriously", "probably", "maybe", "definitely", "absolutely", "exactly", "anyway", "anyways",
+    "look", "see", "wait", "hold", "stop", "come", "mean", "like", "because", "since", "before",
+    "after", "while", "until", "though", "although", "however", "first", "second", "third", "next",
+    "last", "then", "now", "even", "only", "more", "most", "some", "many", "other", "another",
+    "every", "each", "both", "either", "neither", "such", "which", "who", "whom", "whose", "why",
+    "how", "they", "them", "their", "these", "those", "with", "from", "into", "about", "over",
+    "under", "again", "once", "you", "your", "yours", "yourself", "our", "ours", "her", "his", "its",
 }
 
 
@@ -1026,7 +1036,8 @@ def reanalyze_speakers_in_transcript(
                 break
         if next_ck and next_ck not in cluster_resolved:
             for m in _DIRECT_ADDR_RE.finditer(txt):
-                cand = " ".join(m.group(1).split()).strip(".,;:")
+                raw_cand = m.group(1) or m.group(2) or ""
+                cand = " ".join(raw_cand.split()).strip(".,;:")
                 parts = cand.split()
                 if not parts or parts[-1].lower() in _NON_NAME_WORDS or parts[0].lower() in _NON_NAME_WORDS:
                     continue
