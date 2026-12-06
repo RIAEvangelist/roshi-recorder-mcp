@@ -234,13 +234,60 @@ def _is_non_chat_model(inst: dict[str, Any]) -> bool:
 _LLM_DISCOVERY_CACHE: dict[str, Any] = {"ts": 0.0, "llm": None}
 
 
+def _probe_openai_endpoint(endpoint: str, timeout: float = 0.6) -> dict[str, str] | None:
+    """Fast direct /v1/models check (<50ms on loopback) so we avoid 4-8s nvidia-smi status polls."""
+    ep = str(endpoint or "").rstrip("/")
+    if not ep:
+        return None
+    url = f"{ep}/v1/models" if not ep.endswith("/v1") else f"{ep}/models"
+    ctx = ssl._create_unverified_context()
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ctx),
+    )
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8"))
+        models = data.get("data") or data.get("models") or []
+        for m in models:
+            if not isinstance(m, dict):
+                continue
+            mid = str(m.get("id") or m.get("name") or "").strip()
+            if not mid or _is_non_chat_model({"display_name": mid}):
+                continue
+            disp = Path(mid).name.removesuffix(".gguf")
+            return {"endpoint": ep, "model": mid, "display_name": disp}
+    except Exception:
+        return None
+    return None
+
+
 def _discover_running_local_llm() -> dict[str, str] | None:
-    """Query Roshi Environment / Model Manager for any currently running local OpenAI-compatible LLM (60s TTL cache)."""
+    """Query cached endpoint / loopback llama.cpp (<50ms), then Roshi Model Manager for any running local LLM (300s TTL)."""
     import time as _time
 
     now = _time.monotonic()
-    if now - float(_LLM_DISCOVERY_CACHE.get("ts") or 0.0) < 60.0 and _LLM_DISCOVERY_CACHE.get("llm"):
-        return _LLM_DISCOVERY_CACHE["llm"]
+    cached = _LLM_DISCOVERY_CACHE.get("llm")
+    age = now - float(_LLM_DISCOVERY_CACHE.get("ts") or 0.0)
+    if age < 300.0 and cached:
+        return cached
+    if age < 10.0 and cached is None and float(_LLM_DISCOVERY_CACHE.get("ts") or 0.0) > 0.0:
+        return None
+
+    # Fast path 1: re-verify previously known endpoint or default Model Manager llama.cpp port (~5ms)
+    fast_eps: list[str] = []
+    if isinstance(cached, dict) and cached.get("endpoint"):
+        fast_eps.append(str(cached["endpoint"]))
+    if "http://127.0.0.1:8080" not in fast_eps:
+        fast_eps.append("http://127.0.0.1:8080")
+    for ep in fast_eps:
+        probed = _probe_openai_endpoint(ep, timeout=0.5)
+        if probed:
+            _LLM_DISCOVERY_CACHE["ts"] = now
+            _LLM_DISCOVERY_CACHE["llm"] = probed
+            return probed
 
     ctx = ssl._create_unverified_context()
     opener = urllib.request.build_opener(

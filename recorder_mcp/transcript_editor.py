@@ -1392,3 +1392,361 @@ def reset_transcript_to_original(
         "synced_files": synced_files,
         "job_sync": job_sync,
     }
+
+
+def _heuristic_parse_ai_modify_instruction(
+    instruction: str,
+    speakers: list[str],
+    turns: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Deterministic fallback parser when no local LLM is running (supports rename & find/replace directives)."""
+    text = str(instruction or "").strip()
+    speaker_renames: list[dict[str, str]] = []
+    find_replaces: list[dict[str, Any]] = []
+    turn_edits: list[dict[str, Any]] = []
+
+    sp_by_low = {s.lower(): s for s in speakers}
+    # Match: rename/change "<X>" to "<Y>" (or unquoted X to Y)
+    for m in re.finditer(
+        r"(?:rename|change|label|set|call)\s+(?:speaker\s+)?['\"]?([^'\",;\n]+?)['\"]?\s+(?:to|as)\s+['\"]?([^'\",;\n]+?)['\"]?(?=\s*(?:,|;|and\s+(?:rename|change|replace|fix|turn)|\.|$))",
+        text,
+        re.IGNORECASE,
+    ):
+        src = m.group(1).strip().strip("'\"")
+        dst = m.group(2).strip().strip("'\"")
+        if not src or not dst:
+            continue
+        matched_sp = sp_by_low.get(src.lower())
+        if not matched_sp:
+            for sp in speakers:
+                if src.lower() in sp.lower():
+                    matched_sp = sp
+                    break
+        if matched_sp:
+            speaker_renames.append({"from": matched_sp, "to": dst})
+
+    # Match: replace/fix "<X>" with/to "<Y>"
+    for m in re.finditer(
+        r"(?:replace|fix|correct|spell)\s+['\"]([^'\"]+)['\"]\s+(?:with|to|as)\s+['\"]([^'\"]+)['\"]",
+        text,
+        re.IGNORECASE,
+    ):
+        find_replaces.append({"find": m.group(1), "replace": m.group(2), "case_sensitive": False})
+
+    # Match: turn N speaker -> Name (1-based or 0-based)
+    for m in re.finditer(
+        r"\bturn\s*#?(\d+)\s+(?:speaker\s+(?:to|is|was|should\s+be|as)|is|was|should\s+be|to|speaker)\s+(?:actually\s+)?['\"]?([A-Za-z][A-Za-z0-9 ()/_.-]{1,40})['\"]?",
+        text,
+        re.IGNORECASE,
+    ):
+        num = int(m.group(1))
+        sp_val = re.sub(r"^(?:to|as)\s+", "", m.group(2).strip(), flags=re.IGNORECASE).rstrip(".,;")
+        # Match 1-based display number first if turns are 0-indexed
+        idx = num - 1 if (turns and int(turns[0].get("turn_index", 0)) == 0 and 1 <= num <= len(turns)) else num
+        if 0 <= idx < len(turns):
+            turn_edits.append({"turn_index": int(turns[idx].get("turn_index", idx)), "speaker": sp_val, "reason": "Direct user turn instruction"})
+
+    return {
+        "summary": "Parsed modification plan from instruction (local heuristic fallback — start a local LLM in Roshi Model Manager for complex natural-language edits).",
+        "speaker_renames": speaker_renames,
+        "find_replaces": find_replaces,
+        "turn_edits": turn_edits,
+        "engine": "Local Rule Parser",
+    }
+
+
+def _plan_ai_modify_with_llm(
+    instruction: str,
+    turns: list[dict[str, Any]],
+    speakers: list[str],
+    title: str,
+) -> dict[str, Any] | None:
+    """Use the running local LLM (e.g. Qwen3.8-27B via Roshi Model Manager) to translate a natural-language edit request into a structured modification plan."""
+    try:
+        from .intelligence import _discover_running_local_llm, _extract_llm_json
+    except Exception:
+        return None
+    llm = _discover_running_local_llm()
+    if not llm:
+        return None
+    import ssl
+    import urllib.request
+    from collections import Counter
+
+    # Speaker counts summary
+    sp_counts = Counter(str(t.get("speaker") or "Speaker 1") for t in turns)
+    sp_summary = ", ".join(f'"{sp}" ({cnt} turns)' for sp, cnt in sp_counts.most_common())
+
+    # Pick turns specifically mentioned by number or keyword in instruction + compact opening sample
+    wanted_indices: set[int] = set(range(min(14, len(turns))))
+    for m in re.finditer(r"\b(\d{1,4})\b", instruction):
+        n = int(m.group(1))
+        for cand in (n - 1, n):
+            if 0 <= cand < len(turns):
+                for j in range(max(0, cand - 2), min(len(turns), cand + 3)):
+                    wanted_indices.add(j)
+    # Include turns matching quoted or notable words from instruction
+    instr_words = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", instruction) if w.lower() not in _NON_NAME_WORDS]
+    if instr_words:
+        matches_added = 0
+        for i, t in enumerate(turns):
+            low_t = str(t.get("text") or "").lower()
+            if any(w in low_t for w in instr_words[:10]):
+                wanted_indices.add(i)
+                matches_added += 1
+                if matches_added >= 18:
+                    break
+
+    lines: list[str] = []
+    for i in sorted(wanted_indices):
+        t = turns[i]
+        tidx = int(t.get("turn_index", i))
+        ts = t.get("start_display") or ""
+        sp = str(t.get("speaker") or "Speaker 1")
+        txt = " ".join(str(t.get("text") or "").split())
+        lines.append(f"turn_index={tidx} (display #{i + 1}) [{ts}] [{sp}]: {txt[:200]}")
+
+    system_prompt = (
+        "You are a precise transcript & speaker editing assistant inside Roshi's Recorder MCP. "
+        "Convert the user's natural-language modification request into an exact, non-destructive JSON edit plan.\n"
+        "Rules:\n"
+        "- Use exact existing speaker names in speaker_renames[].from.\n"
+        "- Use exact turn_index values shown in the transcript excerpt for turn_edits (note: users may say 'turn 4' meaning display #4 -> check turn_index!).\n"
+        "- Only include changes the user explicitly requested or implied; never fabricate unrelated edits.\n"
+        "- Return ONLY valid JSON with this exact schema:\n"
+        '{"reasoning": "1-2 concise sentences mapping the request to exact speaker names/turn_index/text replacements", '
+        '"summary": "1 crisp sentence describing the exact edits to apply", '
+        '"speaker_renames": [{"from": "Exact Existing Speaker", "to": "New Speaker Name"}], '
+        '"find_replaces": [{"find": "exact text to find", "replace": "replacement text", "case_sensitive": false}], '
+        '"turn_edits": [{"turn_index": 0, "speaker": "Optional New Speaker", "text": "Optional Updated Text", "reason": "why"}]}'
+    )
+    user_prompt = (
+        f"Recording title: {title or 'Audio recording'}\n"
+        f"Total turns: {len(turns)}\n"
+        f"Current speakers: {sp_summary or 'None'}\n\n"
+        f"USER INSTRUCTION:\n{instruction}\n\n"
+        f"Relevant transcript turns:\n" + "\n".join(lines)[:3800]
+    )
+    ep = llm["endpoint"]
+    chat_url = ep if ep.endswith("/chat/completions") else (f"{ep}/v1/chat/completions" if not ep.endswith("/v1") else f"{ep}/chat/completions")
+    payload = {
+        "model": llm["model"],
+        "temperature": 0.1,
+        "max_tokens": 700,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    ctx = ssl._create_unverified_context()
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ctx),
+    )
+    req = urllib.request.Request(
+        chat_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener.open(req, timeout=60.0) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        content = str(body["choices"][0]["message"].get("content") or "").strip()
+        parsed = _extract_llm_json(content)
+        if not isinstance(parsed, dict):
+            return None
+        parsed["engine"] = f"Local LLM ({llm.get('display_name') or llm.get('model')})"
+        return parsed
+    except Exception:
+        return None
+
+
+def ai_modify_transcript(
+    vault: RecordingsVault,
+    policy: PrivacyPolicy,
+    recording_id: str,
+    *,
+    instruction: str = "",
+    apply: bool = False,
+    provided_plan: dict[str, Any] | None = None,
+    re_render_job: bool = True,
+) -> dict[str, Any]:
+    """Translate a natural-language transcript/speaker edit directive into a previewable plan and optionally apply & sync all versions."""
+    raw = vault.get_recording_raw(recording_id)
+    if not raw:
+        raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+    pub = vault.get_recording(recording_id)
+    if not pub:
+        raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+
+    policy.ensure_recording_allowed(
+        account=pub["account"],
+        recording_id=pub["recording_id"],
+        title=pub["title"],
+        labels=pub["labels"] + pub["local_tags"],
+        is_mutation=bool(apply),
+    )
+
+    transcript = _load_normalized_transcript(vault, raw)
+    turns: list[dict[str, Any]] = transcript.get("turns", [])
+    if not turns:
+        raise ValueError("This recording has no transcript turns to modify.")
+
+    speakers = sorted({str(t.get("speaker") or "Speaker 1") for t in turns})
+    clean_instr = str(instruction or "").strip()
+
+    if isinstance(provided_plan, dict) and (
+        provided_plan.get("speaker_renames") or provided_plan.get("find_replaces") or provided_plan.get("turn_edits")
+    ):
+        plan = dict(provided_plan)
+    else:
+        if not clean_instr:
+            raise ValueError("Please describe how you want the transcript or speakers modified.")
+        plan = _plan_ai_modify_with_llm(clean_instr, turns, speakers, str(pub.get("title") or ""))
+        if not plan:
+            plan = _heuristic_parse_ai_modify_instruction(clean_instr, speakers, turns)
+
+    # Normalize & compute exact preview counts against current turns
+    turn_by_idx = {int(t.get("turn_index", i)): t for i, t in enumerate(turns)}
+    norm_renames: list[dict[str, Any]] = []
+    for item in (plan.get("speaker_renames") or []):
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("from") or "").strip()
+        dst = str(item.get("to") or "").strip()
+        if not src or not dst or src == dst:
+            continue
+        cnt = sum(1 for t in turns if str(t.get("speaker") or "").strip().lower() == src.lower())
+        if cnt > 0:
+            norm_renames.append({"from": src, "to": dst, "affected_turns": cnt})
+
+    norm_replaces: list[dict[str, Any]] = []
+    for item in (plan.get("find_replaces") or []):
+        if not isinstance(item, dict):
+            continue
+        f_txt = str(item.get("find") or "")
+        r_txt = "" if item.get("replace") is None else str(item.get("replace"))
+        cs = bool(item.get("case_sensitive", False))
+        if not f_txt or f_txt == r_txt:
+            continue
+        rx = re.compile(re.escape(f_txt), 0 if cs else re.IGNORECASE)
+        cnt = sum(len(rx.findall(str(t.get("text") or ""))) for t in turns)
+        if cnt > 0:
+            norm_replaces.append({"find": f_txt, "replace": r_txt, "case_sensitive": cs, "matches": cnt})
+
+    norm_turn_edits: list[dict[str, Any]] = []
+    for item in (plan.get("turn_edits") or []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            tidx = int(item.get("turn_index"))
+        except Exception:
+            continue
+        if tidx not in turn_by_idx:
+            continue
+        orig = turn_by_idx[tidx]
+        ed: dict[str, Any] = {
+            "turn_index": tidx,
+            "timestamp": orig.get("start_display") or "",
+            "previous_speaker": str(orig.get("speaker") or ""),
+            "previous_text": str(orig.get("text") or ""),
+            "reason": str(item.get("reason") or "AI-directed edit").strip(),
+        }
+        has_change = False
+        if item.get("speaker") and str(item.get("speaker")).strip() != ed["previous_speaker"]:
+            ed["speaker"] = str(item["speaker"]).strip()
+            has_change = True
+        if item.get("text") is not None and str(item.get("text")).strip() and str(item.get("text")).strip() != ed["previous_text"]:
+            ed["text"] = str(item["text"]).strip()
+            has_change = True
+        if has_change:
+            norm_turn_edits.append(ed)
+
+    normalized_plan = {
+        "summary": str(plan.get("summary") or "Proposed transcript & speaker modifications."),
+        "engine": str(plan.get("engine") or "Local LLM"),
+        "speaker_renames": norm_renames,
+        "find_replaces": norm_replaces,
+        "turn_edits": norm_turn_edits,
+        "total_actions": len(norm_renames) + len(norm_replaces) + len(norm_turn_edits),
+    }
+
+    if not apply:
+        return {
+            "status": "preview",
+            "recording_id": pub["recording_id"],
+            "instruction": clean_instr,
+            "plan": normalized_plan,
+        }
+
+    # Apply all planned edits non-destructively via edit_and_sync_transcript (chain-of-custody preserved!)
+    total_edits = 0
+    synced_files: list[str] = []
+    reason_tag = f"AI Modify: {clean_instr[:80]}" if clean_instr else "AI Modify"
+
+    for rn in norm_renames:
+        r = edit_and_sync_transcript(
+            vault,
+            policy,
+            recording_id,
+            rename_speaker_from=rn["from"],
+            rename_speaker_to=rn["to"],
+            reason=reason_tag,
+            re_render_job=False,
+        )
+        total_edits += int(r.get("edits_applied") or 0)
+        synced_files = r.get("synced_files") or synced_files
+
+    for fr in norm_replaces:
+        r = edit_and_sync_transcript(
+            vault,
+            policy,
+            recording_id,
+            find_text=fr["find"],
+            replace_text=fr["replace"],
+            case_sensitive=bool(fr.get("case_sensitive", False)),
+            reason=reason_tag,
+            re_render_job=False,
+        )
+        total_edits += int(r.get("edits_applied") or 0)
+        synced_files = r.get("synced_files") or synced_files
+
+    if norm_turn_edits:
+        payload_edits = []
+        for te in norm_turn_edits:
+            pe: dict[str, Any] = {"turn_index": te["turn_index"]}
+            if "speaker" in te:
+                pe["speaker"] = te["speaker"]
+            if "text" in te:
+                pe["text"] = te["text"]
+            payload_edits.append(pe)
+        r = edit_and_sync_transcript(
+            vault,
+            policy,
+            recording_id,
+            turn_edits=payload_edits,
+            reason=reason_tag,
+            re_render_job=re_render_job,
+        )
+        total_edits += int(r.get("edits_applied") or 0)
+        synced_files = r.get("synced_files") or synced_files
+    elif total_edits > 0 and re_render_job and raw.get("transcription_job_dir"):
+        # Re-render linked Court PDF/DOCX once at the end after renames/replaces
+        cur_tr = _load_normalized_transcript(vault, vault.get_recording_raw(recording_id) or raw)
+        _sync_linked_transcription_job(
+            Path(raw["transcription_job_dir"]),
+            cur_tr.get("turns") or [],
+            speaker_renames={rn["from"]: rn["to"] for rn in norm_renames} or None,
+            re_render=True,
+        )
+
+    return {
+        "status": "applied" if total_edits > 0 else "no_changes",
+        "recording_id": pub["recording_id"],
+        "edits_applied": total_edits,
+        "plan": normalized_plan,
+        "synced_files": synced_files,
+        "studio": load_recording_studio_payload(vault, policy, pub["recording_id"]),
+    }

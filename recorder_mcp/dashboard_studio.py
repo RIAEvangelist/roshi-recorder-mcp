@@ -2397,6 +2397,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <button type="button" id="view-court-btn" onclick="setTranscriptView('court')">Court-Reporter Style</button>
               </div>
               <div class="row" style="gap:5px;">
+                <button type="button" id="btn-ai-modify" class="primary xs" onclick="toggleDrawer('ai-modify-drawer')" title="Describe in plain English how to modify speakers, fix wording, or reassign turns (powered by local Qwen3.8-27B)">✦ AI Modify</button>
                 <button type="button" class="cyan xs" onclick="toggleDrawer('find-replace-drawer')">Find &amp; Replace</button>
                 <button type="button" class="xs" onclick="toggleDrawer('rename-speaker-drawer')">Rename Speaker</button>
                 <button type="button" id="btn-reanalyze-speakers" class="xs" onclick="reanalyzeStudioSpeakers('fast')" title="Propagate speaker edits & re-infer speaker names across all turns">✦ Re-Analyze Speakers</button>
@@ -2424,6 +2425,27 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <input id="tx-local-filter" type="search" placeholder="Filter turns… (press /)" aria-label="Filter transcript turns" oninput="onTranscriptLocalFilter(this.value)">
                 <span id="tx-filter-match-count" class="muted" style="font-size:0.74rem; white-space:nowrap;"></span>
               </div>
+            </div>
+
+            <!-- Natural-Language AI Modify Transcript & Speakers Drawer (Powered by Local LLM via Model Manager) -->
+            <div id="ai-modify-drawer" class="tool-drawer">
+              <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+                <strong style="color:var(--gold); font-size:0.86rem;">✦ Describe How to Modify Transcript or Speakers</strong>
+                <button type="button" class="ghost xs" onclick="toggleDrawer('ai-modify-drawer')">Close ✕</button>
+              </div>
+              <textarea id="ai-modify-input" rows="2" style="width:100%; resize:vertical; line-height:1.45; margin-bottom:8px;" placeholder="Describe any speaker or transcript changes in plain English — e.g., &quot;Rename Father (Client) to Brandon, change Isaac to Isaac (Visitation Supervisor), fix 'OBS reports' to 'supervised visitation reports', and reassign turn 5 to Brandon.&quot;"></textarea>
+              <div class="row" style="gap:6px; justify-content:space-between; flex-wrap:wrap;">
+                <div class="row" style="gap:5px; flex-wrap:wrap;">
+                  <button type="button" class="ghost xs" onclick="prefillAiModify('Rename Father (Client) to Brandon and rename Isaac to Isaac (Visitation Supervisor)')">Example: Rename speakers</button>
+                  <button type="button" class="ghost xs" onclick="prefillAiModify('Fix spelling of &quot;OBS reports&quot; to &quot;supervised visitation reports&quot; across the transcript')">Example: Fix phrasing</button>
+                </div>
+                <div class="row" style="gap:6px;">
+                  <button type="button" id="btn-ai-modify-preview" class="cyan sm" onclick="runAiModify(false)">✦ Preview Changes</button>
+                  <button type="button" id="btn-ai-modify-apply" class="primary sm" onclick="runAiModify(true)">✓ Apply &amp; Sync All</button>
+                </div>
+              </div>
+              <div id="ai-modify-preview" style="display:none; margin-top:10px; padding:10px 12px; border-radius:10px; background:rgba(8,16,28,0.82); border:1px solid rgba(56,189,248,0.38); font-size:0.80rem;"></div>
+              <div class="muted" style="font-size:0.73rem; margin-top:6px;">Non-destructive: every AI-directed edit is logged in <code>correction_history</code>, synced across JSON/TXT/MD/SRT/VTT + Court PDF/DOCX + SQLite FTS5, and reversible via <em>Re-Analyze Audio → Revert Edits</em>.</div>
             </div>
 
             <!-- Find & Replace Drawer -->
@@ -4129,13 +4151,122 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       renderTranscriptBody();
     }
 
+    let pendingAiModifyPlan = null;
+
     function toggleDrawer(id) {
-      ['find-replace-drawer', 'rename-speaker-drawer', 'reanalyze-audio-drawer'].forEach((other) => {
+      ['ai-modify-drawer', 'find-replace-drawer', 'rename-speaker-drawer', 'reanalyze-audio-drawer'].forEach((other) => {
         const el = document.getElementById(other);
         if (!el) return;
         if (other === id) el.classList.toggle('open');
         else el.classList.remove('open');
       });
+      if (id === 'ai-modify-drawer') {
+        const inp = document.getElementById('ai-modify-input');
+        if (inp) setTimeout(() => inp.focus(), 20);
+      }
+    }
+
+    function prefillAiModify(text) {
+      const inp = document.getElementById('ai-modify-input');
+      if (inp) {
+        inp.value = text;
+        inp.focus();
+      }
+      pendingAiModifyPlan = null;
+      const box = document.getElementById('ai-modify-preview');
+      if (box) box.style.display = 'none';
+    }
+
+    function renderAiModifyPreview(plan) {
+      const box = document.getElementById('ai-modify-preview');
+      if (!box) return;
+      if (!plan) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      const renames = Array.isArray(plan.speaker_renames) ? plan.speaker_renames : [];
+      const replaces = Array.isArray(plan.find_replaces) ? plan.find_replaces : [];
+      const tedits = Array.isArray(plan.turn_edits) ? plan.turn_edits : [];
+      const total = renames.length + replaces.length + tedits.length;
+
+      let html = '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">' +
+        '<strong style="color:var(--cyan);">✦ Proposed Modification Plan</strong>' +
+        '<span class="engine-pill">' + escapeHtml(plan.engine || 'Local LLM') + '</span></div>';
+      if (plan.summary) {
+        html += '<div style="color:var(--text); margin-bottom:8px;">' + escapeHtml(plan.summary) + '</div>';
+      }
+      if (!total) {
+        html += '<div class="muted">No matching speaker names, text phrases, or turn indices were found for this instruction. Try naming the exact speaker or phrase to change.</div>';
+      } else {
+        html += '<ul style="margin:0 0 8px; padding-left:18px; display:flex; flex-direction:column; gap:4px;">';
+        renames.forEach((rn) => {
+          html += '<li><strong>Rename Speaker:</strong> <code>' + escapeHtml(rn.from) + '</code> → <strong style="color:var(--gold);">' + escapeHtml(rn.to) + '</strong> <span class="muted">(' + rn.affected_turns + ' turn(s))</span></li>';
+        });
+        replaces.forEach((fr) => {
+          html += '<li><strong>Replace Text:</strong> <code>' + escapeHtml(fr.find) + '</code> → <strong style="color:var(--green);">' + escapeHtml(fr.replace) + '</strong> <span class="muted">(' + fr.matches + ' match(es))</span></li>';
+        });
+        tedits.forEach((te) => {
+          const parts = [];
+          if (te.speaker) parts.push('speaker → <strong>' + escapeHtml(te.speaker) + '</strong>');
+          if (te.text) parts.push('text → "' + escapeHtml(te.text.slice(0, 90)) + (te.text.length > 90 ? '…' : '') + '"');
+          html += '<li><strong>Turn #' + (Number(te.turn_index) + 1) + '</strong>' + (te.timestamp ? ' <span class="mono muted">(' + escapeHtml(te.timestamp) + ')</span>' : '') + ': ' + parts.join(', ') + '</li>';
+        });
+        html += '</ul>';
+      }
+      box.innerHTML = html;
+      box.style.display = 'block';
+    }
+
+    async function runAiModify(applyNow) {
+      if (!selectedRecordingId) return;
+      const inp = document.getElementById('ai-modify-input');
+      const instr = (inp ? inp.value : '').trim();
+      if (!instr && !pendingAiModifyPlan) {
+        showTxToast('Describe how you want the transcript or speakers modified first.', true);
+        return;
+      }
+      const prevBtn = document.getElementById('btn-ai-modify-preview');
+      const applyBtn = document.getElementById('btn-ai-modify-apply');
+      if (prevBtn) prevBtn.disabled = true;
+      if (applyBtn) applyBtn.disabled = true;
+      showTxToast(applyNow ? 'Applying AI-directed modifications & syncing all versions…' : 'Planning modifications with local LLM…', false);
+      try {
+        const body = { instruction: instr, apply: !!applyNow, re_render_linked: true };
+        if (applyNow && pendingAiModifyPlan && pendingAiModifyPlan._instruction === instr) {
+          body.plan = pendingAiModifyPlan;
+        }
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/ai-modify', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showTxToast(data.error || 'AI modify failed.', true);
+          return;
+        }
+        if (!applyNow) {
+          pendingAiModifyPlan = data.plan || null;
+          if (pendingAiModifyPlan) pendingAiModifyPlan._instruction = instr;
+          renderAiModifyPreview(pendingAiModifyPlan);
+          const n = (pendingAiModifyPlan && pendingAiModifyPlan.total_actions) || 0;
+          showTxToast(n ? ('Preview ready (' + n + ' planned action(s)). Click Apply & Sync All to commit.') : 'Preview ready — no matching edits found.', !n);
+        } else {
+          pendingAiModifyPlan = null;
+          renderAiModifyPreview(null);
+          if (data.studio) renderStudio(data.studio);
+          loadVaultList();
+          const applied = Number(data.edits_applied || 0);
+          showTxToast(applied ? ('Applied ' + applied + ' AI-directed edit(s) across all transcript formats & Court PDF/DOCX.') : 'No matching edits were needed.', false);
+          if (applied) toggleDrawer('ai-modify-drawer');
+        }
+      } catch (err) {
+        showTxToast('AI modify error: ' + err, true);
+      } finally {
+        if (prevBtn) prevBtn.disabled = false;
+        if (applyBtn) applyBtn.disabled = false;
+      }
     }
 
     function showSpeakerReanalyzeBar() {

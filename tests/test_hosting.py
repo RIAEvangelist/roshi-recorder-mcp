@@ -1552,3 +1552,157 @@ def test_speaker_reanalyze_and_full_audio_reanalyze_reset(tmp_path: Path) -> Non
                 assert code == 403
         finally:
             mgr.stop_server()
+
+
+def test_ai_modify_preview_and_apply(tmp_path: Path) -> None:
+    from recorder_mcp.policy import PrivacyPolicy
+    from recorder_mcp.vault import RecordingsVault
+
+    state_dir = tmp_path / "state"
+    vault_dir = tmp_path / "vault"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    pol = PrivacyPolicy(path=state_dir / "privacy_policy.json")
+    vault = RecordingsVault(vault_dir=vault_dir, policy=pol)
+
+    wav1 = _write_test_wav(tmp_path / "intake_call.wav", duration_sec=3.0)
+    transcript = {
+        "source_engine": "roshi-transcription-mcp",
+        "languages": ["en-US"],
+        "word_count": 30,
+        "turn_count": 3,
+        "turns": [
+            {
+                "turn_index": 0,
+                "speaker_id": 1,
+                "cluster_id": "D1",
+                "speaker": "Speaker 1",
+                "start_ms": 0,
+                "end_ms": 950,
+                "start_display": "00:00",
+                "end_display": "00:00",
+                "text": "Good morning, I am submitting the OBS report today.",
+            },
+            {
+                "turn_index": 1,
+                "speaker_id": 2,
+                "cluster_id": "D2",
+                "speaker": "Speaker 2",
+                "start_ms": 1000,
+                "end_ms": 1950,
+                "start_display": "00:01",
+                "end_display": "00:01",
+                "text": "Thank you. I have logged the OBS report for your review.",
+            },
+            {
+                "turn_index": 2,
+                "speaker_id": 1,
+                "cluster_id": "D1",
+                "speaker": "Speaker 1",
+                "start_ms": 2000,
+                "end_ms": 2950,
+                "start_display": "00:02",
+                "end_display": "00:02",
+                "text": "Great, please email a copy to Jordan.",
+            },
+        ],
+        "words": [],
+        "text": "Good morning",
+        "plain_text": "Speaker 1: Good morning, I am submitting the OBS report today.\nSpeaker 2: Thank you. I have logged the OBS report for your review.",
+    }
+    rec = vault.upsert_recording(
+        {
+            "recording_id": "ai-modify-01",
+            "title": "Intake Review",
+            "created_at": "2026-12-06T02:00:00Z",
+            "duration_seconds": 3.0,
+            "speakers": {"1": "Speaker 1", "2": "Speaker 2"},
+        },
+        account="demo_account",
+        source="roshi-transcription-mcp",
+        audio_path=wav1,
+        transcript=transcript,
+    )
+    rid = rec["recording_id"]
+
+    mgr = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    with (
+        patch.object(hosting, "register_async"),
+        patch("recorder_mcp.intelligence._discover_running_local_llm", return_value=None),
+    ):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. Dashboard exposes AI Modify toolbar button & drawer
+            code, html_b, _ = _http_call(port, "/")
+            html_s = html_b.decode("utf-8")
+            assert code == 200
+            assert "btn-ai-modify" in html_s
+            assert "ai-modify-drawer" in html_s
+
+            # 2. Preview (apply=False) builds deterministic plan without mutating transcript
+            instruction = (
+                "Rename Speaker 1 to Alex Rivera; "
+                "rename Speaker 2 to Jordan (Intake Advisor); "
+                "replace 'OBS report' with 'supervised intake report'; "
+                "change turn 3 speaker to Jordan (Intake Advisor)"
+            )
+            code, pbody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/ai-modify",
+                method="POST",
+                payload={"instruction": instruction, "apply": False},
+            )
+            assert code == 200
+            pdata = json.loads(pbody)
+            assert pdata["status"] == "preview"
+            plan = pdata["plan"]
+            assert len(plan["speaker_renames"]) >= 2
+            assert len(plan["find_replaces"]) >= 1
+            assert len(plan["turn_edits"]) >= 1
+            assert plan["total_actions"] >= 4
+
+            # Transcript on disk must remain untouched after preview
+            t_json_before = json.loads(Path(rec["transcript_json_path"]).read_text(encoding="utf-8"))
+            assert t_json_before["turns"][0]["speaker"] == "Speaker 1"
+            assert "OBS report" in t_json_before["turns"][0]["text"]
+
+            # 3. Apply (apply=True) using previewed plan mutates & syncs all vault formats
+            code, abody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/ai-modify",
+                method="POST",
+                payload={"instruction": instruction, "apply": True, "plan": plan, "re_render_linked": False},
+            )
+            assert code == 200
+            adata = json.loads(abody)
+            assert adata["status"] == "applied"
+            assert adata["edits_applied"] >= 3
+            turns_after = adata["studio"]["turns"]
+            assert turns_after[0]["speaker"] == "Alex Rivera"
+            assert turns_after[1]["speaker"] == "Jordan (Intake Advisor)"
+            assert turns_after[2]["speaker"] == "Jordan (Intake Advisor)"
+            assert "supervised intake report" in turns_after[0]["text"]
+            assert "supervised intake report" in turns_after[1]["text"]
+            assert "OBS report" not in turns_after[0]["text"]
+
+            # All synced text/court files updated
+            txt_after = (Path(rec["transcript_dir"]) / "transcript.txt").read_text(encoding="utf-8")
+            assert "Alex Rivera" in txt_after
+            assert "supervised intake report" in txt_after
+
+            # 4. Non-loopback mutation blocked with 403
+            mgr.enable_intranet(require_auth=True)
+            tok = mgr.load_config()["bearer_token"]
+            lan_headers = {"X-Forwarded-For": "192.168.1.99", "Authorization": f"Bearer {tok}"}
+            code, _, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/ai-modify",
+                method="POST",
+                payload={"instruction": "Rename Alex Rivera to Guest", "apply": False},
+                headers=lan_headers,
+            )
+            assert code == 403
+        finally:
+            mgr.stop_server()

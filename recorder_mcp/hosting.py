@@ -1226,6 +1226,25 @@ class HostingManager:
         threading.Thread(target=_worker, daemon=True, name=f"{SERVICE_ID}-transcribe-{rid[:8]}").start()
         return {"status": "started", "job": dict(job)}
 
+    def ai_modify_vault_recording(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .transcript_editor import ai_modify_transcript
+
+        vault = self._vault()
+        pol = self._policy()
+        instruction = str(body.get("instruction") or "").strip()
+        apply_flag = bool(body.get("apply", False))
+        provided_plan = body.get("plan") if isinstance(body.get("plan"), dict) else None
+        re_render = bool(body.get("re_render_linked", True))
+        return ai_modify_transcript(
+            vault,
+            pol,
+            recording_id,
+            instruction=instruction,
+            apply=apply_flag,
+            provided_plan=provided_plan,
+            re_render_job=re_render,
+        )
+
     def reanalyze_vault_speakers(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
         from .intelligence import analyze_recording
         from .transcript_editor import (
@@ -2880,6 +2899,7 @@ class HostingManager:
                     or path.endswith("/rename")
                     or path.endswith("/reanalyze-speakers")
                     or path.endswith("/reanalyze-audio")
+                    or path.endswith("/ai-modify")
                 ):
                     if not is_loopback_request(self.client_address[0], self.headers):
                         self._send_json(
@@ -2914,6 +2934,8 @@ class HostingManager:
                             res = mgr.reanalyze_vault_speakers(rid, body)
                         elif action_suffix == "reanalyze-audio":
                             res = mgr.reanalyze_vault_audio(rid, body)
+                        elif action_suffix == "ai-modify":
+                            res = mgr.ai_modify_vault_recording(rid, body)
                         else:
                             res = mgr.start_transcribe_recording_job(rid, body)
                         self._send_json(res, status=200)
