@@ -384,7 +384,7 @@ def load_recording_studio_payload(
         "speakers_list": speakers_seen,
         "turns": red_turns,
         "turn_count": len(red_turns),
-        "words": red_words,
+        "word_count": len(red_words) or int(transcript.get("word_count", 0)),
         "edited_at": str(transcript.get("edited_at") or ""),
         "correction_count": correction_count,
         "transcript": {
@@ -392,8 +392,6 @@ def load_recording_studio_payload(
             "languages": transcript.get("languages", ["en-US"]),
             "word_count": transcript.get("word_count", 0),
             "turn_count": len(red_turns),
-            "turns": red_turns,
-            "words": red_words,
             "edited_at": str(transcript.get("edited_at") or ""),
         },
         "court": {
@@ -401,8 +399,6 @@ def load_recording_studio_payload(
             "lines_per_page": court_generated["lines_per_page"],
             "page_count": court_generated["page_count"],
             "pages": court_generated["pages"],
-            "text": court_file_text or court_generated["text"],
-            "rendered_text": court_generated["text"],
         },
         "exports": export_items,
         "exports_map": {item["kind"]: item["url"] for item in export_items},

@@ -1445,13 +1445,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         <aside class="explorer" aria-label="Vault recordings list">
           <div class="explorer-head">
             <div class="explorer-head-top">
-              <span class="explorer-title">Vault Recordings</span>
-              <div class="row" style="gap:6px;">
-                <span class="muted" id="vault-filter-count" style="font-size:0.76rem;">—</span>
-                <button type="button" id="batch-smart-title-btn" class="sm" style="display:none; padding:3px 8px; font-size:0.72rem;" onclick="triggerBatchSmartTitle()" title="Generate concise relevant titles & gists for all timestamp-only recordings">✦ Smart-Title</button>
+              <span class="explorer-title" style="white-space:nowrap;">Vault Recordings</span>
+              <div class="row" style="gap:6px; flex-wrap:nowrap;">
+                <span class="muted" id="vault-filter-count" style="font-size:0.76rem; white-space:nowrap;">—</span>
                 <button type="button" class="ghost xs" onclick="loadVaultList()" title="Refresh vault list">Refresh</button>
               </div>
             </div>
+            <button type="button" id="batch-smart-title-btn" class="sm" style="display:none; width:100%; justify-content:center; padding:5px 10px; font-size:0.76rem;" onclick="triggerBatchSmartTitle()" title="Generate concise relevant titles & gists for all timestamp-only recordings">✦ Smart-Title Generic Recordings</button>
             <div id="batch-analyze-bar" class="batch-analyze-bar" role="status" aria-live="polite">
               <div id="batch-analyze-text">Generating smart titles &amp; gists…</div>
               <div class="sync-bar-track" style="margin-top:5px;">
@@ -2455,6 +2455,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         editingTurnIndex = null;
         showStudioAddTagForm = false;
         clearHighlightSelection();
+        showToast('', false);
         showTxToast('', false);
         const clipBanner = document.getElementById('clip-download-banner');
         if (clipBanner) clipBanner.style.display = 'none';

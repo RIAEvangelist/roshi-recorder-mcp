@@ -446,12 +446,16 @@ def classify_recording_tags(
     """Return structured safety/DV, topic, emotion, format, audio-event & custom tags."""
     tags: list[dict[str, str]] = []
     seen_ids: set[str] = set()
+    seen_labels: set[str] = set()
 
     def _add(tid: str, label: str, category: str) -> None:
         key = tid.strip().lower()
-        if not key or key in seen_ids:
+        lbl_key = " ".join(label.strip().lower().split())
+        if not key or key in seen_ids or (lbl_key and lbl_key in seen_labels):
             return
         seen_ids.add(key)
+        if lbl_key:
+            seen_labels.add(lbl_key)
         tags.append({"id": key, "label": label, "category": category})
 
     t_dir = row.get("transcript_dir") or ""

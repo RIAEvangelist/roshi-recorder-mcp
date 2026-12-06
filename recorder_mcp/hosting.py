@@ -20,6 +20,7 @@ Provides:
 from __future__ import annotations
 
 import datetime as _dt
+import gzip
 import hmac
 import html as _html
 import ipaddress
@@ -2077,9 +2078,30 @@ class HostingManager:
                         self._body_consumed = True
                     except Exception:
                         pass
+                payload_bytes = body
+                use_gzip = False
+                if (
+                    len(body) > 1024
+                    and "gzip" in str(self.headers.get("Accept-Encoding") or "").lower()
+                    and any(
+                        ct in content_type.lower()
+                        for ct in ("application/json", "text/html", "text/plain", "text/markdown", "image/svg+xml")
+                    )
+                ):
+                    try:
+                        compressed = gzip.compress(body, compresslevel=5)
+                        if len(compressed) < len(body):
+                            payload_bytes = compressed
+                            use_gzip = True
+                    except Exception:
+                        payload_bytes = body
+                        use_gzip = False
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(body)))
+                if use_gzip:
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Content-Length", str(len(payload_bytes)))
                 self.send_header("Connection", "close")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -2087,7 +2109,7 @@ class HostingManager:
                     for k, v in extra_headers.items():
                         self.send_header(k, v)
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(payload_bytes)
 
             def _send_json(self, payload: dict[str, Any], status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
