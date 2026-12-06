@@ -221,8 +221,20 @@ def download_single_recording(
         audio_tags=audio_tags,
         waveform=waveform,
     )
-    # On first sync, auto-generate concise gist, safety/emotion tags, and apply relevant title once if generic
+    # On first sync, infer contextual speaker names/titles AND auto-generate gist/tags/relevant title once
     if saved.get("transcript_dir") and (downloaded_audio or not (Path(saved["transcript_dir"]) / "analysis.json").is_file()):
+        try:
+            from .transcript_editor import reanalyze_speakers_in_transcript
+
+            reanalyze_speakers_in_transcript(
+                vault,
+                policy,
+                saved["recording_id"],
+                re_render_job=False,
+                use_local_llm=False,
+            )
+        except Exception:
+            pass
         try:
             from .intelligence import analyze_recording
 

@@ -429,9 +429,9 @@ def parse_transcription_response(
                 except (ValueError, TypeError):
                     speaker_id = 0
 
-                speaker_name = speaker_map.get(
-                    speaker_id,
-                    f"Speaker {speaker_id}" if speaker_id > 0 else "Speaker",
+                speaker_name = (
+                    str(speaker_map.get(speaker_id) or "").strip()
+                    or (f"Speaker {speaker_id}" if speaker_id > 0 else "Speaker 1")
                 )
 
                 starts_paragraph = display_word.startswith("\n") or (idx_in_para == 0 and current_turn is not None)

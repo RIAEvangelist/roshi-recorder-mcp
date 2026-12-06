@@ -213,6 +213,18 @@ def _load_normalized_transcript(vault: RecordingsVault, raw_row: dict[str, Any])
     rid = raw_row["recording_id"]
     loaded = vault.load_transcript(rid)
     if isinstance(loaded, dict) and isinstance(loaded.get("turns"), list):
+        speakers_map: dict[str, str] = {}
+        raw_sp = raw_row.get("speakers_json")
+        if isinstance(raw_sp, str) and raw_sp.strip():
+            try:
+                parsed_sp = json.loads(raw_sp)
+                if isinstance(parsed_sp, dict):
+                    speakers_map = {str(k): str(v).strip() for k, v in parsed_sp.items() if str(v or "").strip()}
+            except Exception:
+                pass
+        elif isinstance(raw_row.get("speakers"), dict):
+            speakers_map = {str(k): str(v).strip() for k, v in raw_row["speakers"].items() if str(v or "").strip()}
+
         turns = []
         for idx, t in enumerate(loaded["turns"]):
             if not isinstance(t, dict):
@@ -220,6 +232,11 @@ def _load_normalized_transcript(vault: RecordingsVault, raw_row: dict[str, Any])
             nt = dict(t)
             nt.setdefault("turn_index", idx)
             nt.setdefault("turn_id", f"T{idx + 1:04d}")
+            sid = int(nt.get("speaker_id") or 1)
+            nt["speaker_id"] = sid
+            sp_raw = str(nt.get("speaker") or "").strip()
+            if not sp_raw or sp_raw.lower() == "speaker":
+                nt["speaker"] = speakers_map.get(str(sid)) or f"Speaker {sid}"
             nt.setdefault("raw_text", nt.get("text", ""))
             nt.setdefault("correction_history", [])
             nt.setdefault("start_ms", 0)
@@ -298,7 +315,9 @@ def load_recording_studio_payload(
     speakers_seen: list[str] = []
     for t in transcript.get("turns", []):
         ct = dict(t)
-        ct["speaker"] = policy.redact_text(str(ct.get("speaker") or "Speaker"))
+        fallback_sp = f"Speaker {int(ct.get('speaker_id') or 1)}"
+        raw_sp_val = str(ct.get("speaker") or "").strip()
+        ct["speaker"] = policy.redact_text(raw_sp_val if (raw_sp_val and raw_sp_val.lower() != "speaker") else fallback_sp)
         ct["text"] = policy.redact_text(str(ct.get("text") or ""))
         if ct["speaker"] and ct["speaker"] not in speakers_seen:
             speakers_seen.append(ct["speaker"])
