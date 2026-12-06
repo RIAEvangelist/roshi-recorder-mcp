@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -93,11 +94,29 @@ def download_single_recording(
 ) -> dict[str, Any]:
     """Download one recording's audio, transcript, and metadata atomically into the vault."""
     profile = client.store.get_account(account)
-    info = metadata_hint or client.get_recording_info(recording_id, account=profile.alias)
-    if "audio_url" not in info:
-        info = client.get_recording_info(recording_id, account=profile.alias)
+    playback_id = str((metadata_hint or {}).get("share_id") or recording_id)
+    info = dict(metadata_hint) if metadata_hint else None
+    if info is None or not info.get("audio_url"):
+        try:
+            fetched = client.get_recording_info(playback_id, account=profile.alias)
+        except Exception:
+            if playback_id != recording_id:
+                fetched = client.get_recording_info(recording_id, account=profile.alias)
+            else:
+                raise
+        if info:
+            # Merge richer GetRecordingInfo payload while preserving list metadata
+            merged = dict(info)
+            for k, v in fetched.items():
+                if v not in (None, "", [], {}):
+                    merged[k] = v
+            info = merged
+        else:
+            info = fetched
 
     rid = str(info.get("recording_id") or recording_id)
+    share_id = str(info.get("share_id") or playback_id or rid)
+    rpc_id = share_id or rid
     title = str(info.get("title") or "Untitled")
     labels = list(info.get("labels") or [])
 
@@ -108,11 +127,15 @@ def download_single_recording(
         labels=labels,
     )
 
+    existing = vault.get_recording_raw(rid)
+    if existing is None and share_id and share_id != rid:
+        existing = vault.get_recording_raw(share_id)
+
     transcript: dict[str, Any] | None = None
     if include_transcript:
         try:
             transcript = client.get_transcription(
-                rid, account=profile.alias, speakers=info.get("speakers")
+                rpc_id, account=profile.alias, speakers=info.get("speakers")
             )
             policy.ensure_recording_allowed(
                 account=profile.alias,
@@ -129,18 +152,17 @@ def download_single_recording(
     audio_tags: list[dict[str, Any]] | None = None
     if include_audio_tags:
         try:
-            audio_tags = client.get_audio_tags(rid, account=profile.alias)
+            audio_tags = client.get_audio_tags(rpc_id, account=profile.alias)
         except Exception:
             audio_tags = None
 
     waveform: list[float] | None = None
     if include_waveform:
         try:
-            waveform = client.get_waveform(rid, account=profile.alias)
+            waveform = client.get_waveform(rpc_id, account=profile.alias)
         except Exception:
             waveform = None
 
-    existing = vault.get_recording_raw(rid)
     if existing and existing.get("transcript_dir") and Path(existing["transcript_dir"]).exists():
         folder = Path(existing["transcript_dir"])
     else:
@@ -149,6 +171,18 @@ def download_single_recording(
     # Clean up any leftover .part files from an interrupted run
     for stale in folder.glob("*.part"):
         stale.unlink(missing_ok=True)
+
+    # Preserve existing high-accuracy roshi-transcription-mcp transcript if already present
+    transcript_to_save = transcript
+    if existing and existing.get("transcription_job_dir") and transcript is not None:
+        try:
+            (folder / "google_transcript.json").write_text(
+                json.dumps(transcript, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        transcript_to_save = None
 
     audio_path: Path | None = None
     downloaded_audio = False
@@ -163,7 +197,7 @@ def download_single_recording(
             )
             dest = folder / f"{safe_stem}.m4a"
             client.download_audio_file(
-                rid,
+                rpc_id,
                 dest,
                 account=profile.alias,
                 audio_url=info.get("audio_url"),
@@ -172,12 +206,18 @@ def download_single_recording(
             audio_path = dest
             downloaded_audio = True
 
+    # Keep existing primary key if already stored under share_id so we update in-place without duplicating rows
+    upsert_info = dict(info)
+    if existing and existing.get("recording_id"):
+        upsert_info["recording_id"] = existing["recording_id"]
+    upsert_account = str(existing["account"]) if (existing and existing.get("account")) else profile.alias
+
     saved = vault.upsert_recording(
-        info,
-        account=profile.alias,
+        upsert_info,
+        account=upsert_account,
         source="google_recorder",
         audio_path=audio_path,
-        transcript=transcript,
+        transcript=transcript_to_save,
         audio_tags=audio_tags,
         waveform=waveform,
     )
@@ -257,6 +297,7 @@ def sync_account(
     transcribe_roster: list[str] | None = None,
     transcribe_label_style: str = "court_standard",
     resource_profile: str = "balanced",
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Incrementally sync a Google Recorder account into the local vault.
 
@@ -267,6 +308,30 @@ def sync_account(
     if policy.is_account_ignored(profile.alias) or policy.is_account_ignored(profile.email):
         raise PermissionError(f"Account {profile.alias!r} is blocked by local privacy ignore policy.")
 
+    def _emit(payload: dict[str, Any]) -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback(payload)
+            except Exception:
+                pass
+
+    _emit(
+        {
+            "stage": "listing",
+            "account": profile.alias,
+            "account_email": profile.email,
+            "current": 0,
+            "total": 0,
+            "current_title": "",
+            "current_action": "listing",
+            "downloaded_count": 0,
+            "updated_count": 0,
+            "skipped_count": 0,
+            "error_count": 0,
+            "log_line": f"Listing cloud recordings for {profile.email or profile.alias}…",
+        }
+    )
+
     cloud = client.list_recordings(
         account=profile.alias,
         limit=limit or 500,
@@ -275,6 +340,9 @@ def sync_account(
     )
     cloud_recs = cloud["recordings"]
     cloud_ids = {r["recording_id"] for r in cloud_recs if r.get("recording_id")}
+    cloud_share_ids = {r["share_id"] for r in cloud_recs if r.get("share_id")}
+    all_cloud_keys = cloud_ids | cloud_share_ids
+    total_recs = len(cloud_recs)
 
     downloaded_count = 0
     updated_count = 0
@@ -283,19 +351,67 @@ def sync_account(
     synced_ids: list[str] = []
     transcribed_ids: list[str] = []
 
-    for rec in cloud_recs:
+    _emit(
+        {
+            "stage": "syncing",
+            "account": profile.alias,
+            "account_email": profile.email,
+            "current": 0,
+            "total": total_recs,
+            "current_title": "",
+            "current_action": "starting",
+            "downloaded_count": 0,
+            "updated_count": 0,
+            "skipped_count": 0,
+            "error_count": 0,
+            "log_line": f"Found {total_recs} cloud recording(s) on {profile.email or profile.alias}.",
+        }
+    )
+
+    for idx, rec in enumerate(cloud_recs, start=1):
         rid = rec.get("recording_id", "")
+        rec_title = str(rec.get("title") or rid or "Untitled")
         if not rid:
             continue
         _check_ram_headroom_and_pace(resource_profile)
         if policy.is_recording_ignored(
             account=profile.alias,
             recording_id=rid,
-            title=rec.get("title", ""),
+            title=rec_title,
             labels=rec.get("labels", []),
         ):
             skipped_ignored += 1
+            _emit(
+                {
+                    "stage": "syncing",
+                    "account": profile.alias,
+                    "account_email": profile.email,
+                    "current": idx,
+                    "total": total_recs,
+                    "current_title": rec_title,
+                    "current_action": "ignored",
+                    "downloaded_count": downloaded_count,
+                    "updated_count": updated_count,
+                    "skipped_count": skipped_ignored,
+                    "error_count": len(errors),
+                }
+            )
             continue
+        _emit(
+            {
+                "stage": "syncing",
+                "account": profile.alias,
+                "account_email": profile.email,
+                "current": idx,
+                "total": total_recs,
+                "current_title": rec_title,
+                "current_action": "downloading",
+                "downloaded_count": downloaded_count,
+                "updated_count": updated_count,
+                "skipped_count": skipped_ignored,
+                "error_count": len(errors),
+            }
+        )
         try:
             res = download_single_recording(
                 client,
@@ -312,6 +428,22 @@ def sync_account(
             synced_ids.append(rid)
             if res["downloaded_audio"]:
                 downloaded_count += 1
+                _emit(
+                    {
+                        "stage": "syncing",
+                        "account": profile.alias,
+                        "account_email": profile.email,
+                        "current": idx,
+                        "total": total_recs,
+                        "current_title": rec_title,
+                        "current_action": "downloaded",
+                        "downloaded_count": downloaded_count,
+                        "updated_count": updated_count,
+                        "skipped_count": skipped_ignored,
+                        "error_count": len(errors),
+                        "log_line": f"↓ Downloaded: {rec_title}",
+                    }
+                )
                 if auto_transcribe and res["recording"].get("audio_path"):
                     try:
                         tres = transcribe_vault_recording(
@@ -333,10 +465,44 @@ def sync_account(
                         errors.append({"recording_id": rid, "stage": "transcribe", "error": str(exc)})
             else:
                 updated_count += 1
+                _emit(
+                    {
+                        "stage": "syncing",
+                        "account": profile.alias,
+                        "account_email": profile.email,
+                        "current": idx,
+                        "total": total_recs,
+                        "current_title": rec_title,
+                        "current_action": "in_vault",
+                        "downloaded_count": downloaded_count,
+                        "updated_count": updated_count,
+                        "skipped_count": skipped_ignored,
+                        "error_count": len(errors),
+                        "log_line": f"✓ Verified in vault: {rec_title}",
+                    }
+                )
         except PermissionError:
             skipped_ignored += 1
         except Exception as exc:
-            errors.append({"recording_id": rid, "title": rec.get("title", ""), "error": str(exc)})
+            err_msg = str(exc)
+            errors.append({"recording_id": rid, "title": rec_title, "error": err_msg})
+            _emit(
+                {
+                    "stage": "syncing",
+                    "account": profile.alias,
+                    "account_email": profile.email,
+                    "current": idx,
+                    "total": total_recs,
+                    "current_title": rec_title,
+                    "current_action": "error",
+                    "downloaded_count": downloaded_count,
+                    "updated_count": updated_count,
+                    "skipped_count": skipped_ignored,
+                    "error_count": len(errors),
+                    "last_error": err_msg,
+                    "log_line": f"⚠ Error on {rec_title}: {err_msg[:120]}",
+                }
+            )
 
     removed_remotely: list[dict[str, Any]] = []
     if detect_remote_deletions and not label_filter and limit is None:
@@ -347,7 +513,7 @@ def sync_account(
             limit=10_000,
         )
         for item in existing_local:
-            if item["recording_id"] not in cloud_ids:
+            if item["recording_id"] not in all_cloud_keys and item.get("share_id") not in all_cloud_keys:
                 flagged = vault.mark_deleted_remotely(item["recording_id"])
                 if flagged:
                     removed_remotely.append(
@@ -389,11 +555,32 @@ def sync_all_accounts(
     accounts = client.store.list_accounts()
     if not accounts:
         raise LookupError("No Google Recorder accounts connected. Run `connect_account(...)` first.")
+    eligible = [
+        acct
+        for acct in accounts
+        if not (policy.is_account_ignored(acct.alias) or policy.is_account_ignored(acct.email))
+    ]
+    base_cb = kwargs.pop("progress_callback", None)
     results = []
-    for acct in accounts:
-        if policy.is_account_ignored(acct.alias) or policy.is_account_ignored(acct.email):
-            continue
-        results.append(sync_account(client, vault, policy, account=acct.alias, **kwargs))
+    total_accts = len(eligible)
+    for acct_idx, acct in enumerate(eligible, start=1):
+        def _wrapped_cb(ev: dict[str, Any], _i: int = acct_idx) -> None:
+            if base_cb is not None:
+                enriched = dict(ev)
+                enriched["account_index"] = _i
+                enriched["accounts_total"] = total_accts
+                base_cb(enriched)
+
+        results.append(
+            sync_account(
+                client,
+                vault,
+                policy,
+                account=acct.alias,
+                progress_callback=_wrapped_cb if base_cb is not None else None,
+                **kwargs,
+            )
+        )
     return {"accounts_synced": len(results), "results": results}
 
 

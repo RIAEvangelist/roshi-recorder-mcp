@@ -516,7 +516,7 @@ class RecorderWatchEngine:
 
             if need_transcript and event["event_type"] != "recording_removed":
                 try:
-                    t = self.client.get_transcription(rid, account=acct)
+                    t = self.client.get_transcription(rec.get("share_id") or rid, account=acct)
                     transcript_text = str(t.get("plain_text", ""))
                 except Exception:
                     transcript_text = ""

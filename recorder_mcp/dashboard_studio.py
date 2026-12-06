@@ -316,6 +316,74 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       border: 1px solid rgba(245,158,11,0.42);
     }
 
+    /* Global Live Sync Progress Banner (visible across all tabs) */
+    .sync-banner {
+      display: none;
+      margin-bottom: 14px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(15, 25, 42, 0.96), rgba(10, 22, 38, 0.96));
+      border: 1px solid rgba(56, 189, 248, 0.48);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+    }
+    .sync-banner.visible { display: block; }
+    .sync-banner.completed { border-color: rgba(52, 211, 153, 0.48); }
+    .sync-banner.failed { border-color: rgba(248, 113, 113, 0.52); }
+    .sync-banner-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .sync-banner-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+    .sync-banner-title { font-size: 0.94rem; font-weight: 700; color: var(--gold); }
+    .sync-banner-sub { font-size: 0.81rem; color: #dbeafe; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sync-pills { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .sync-stat {
+      font-size: 0.74rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14); color: var(--text);
+    }
+    .sync-stat.new { background: var(--cyan-soft); color: var(--cyan); }
+    .sync-stat.ok { background: var(--green-soft); color: var(--green); }
+    .sync-stat.err { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
+    .sync-bar-track {
+      margin-top: 10px;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      overflow: hidden;
+    }
+    .sync-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--gold), var(--cyan));
+      transition: width 0.3s ease;
+    }
+    .sync-bar-fill.indeterminate {
+      width: 35%;
+      animation: sync-slide 1.2s ease-in-out infinite;
+    }
+    @keyframes sync-slide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(310%); }
+    }
+    .sync-log {
+      margin-top: 9px;
+      max-height: 120px;
+      overflow-y: auto;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(5, 10, 18, 0.82);
+      border: 1px solid var(--border-soft);
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+    }
+
     /* Vault & Transcript Studio Two-Column Layout */
     .studio-grid {
       display: grid;
@@ -954,6 +1022,35 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="muted" id="loader-text">Loading Sanctuary Vault…</div>
     </div>
 
+    <!-- Global Live Sync Progress Banner (visible on every tab) -->
+    <div id="global-sync-banner" class="sync-banner" role="status" aria-live="polite">
+      <div class="sync-banner-top">
+        <div class="sync-banner-left">
+          <div id="global-sync-mokugyo" class="mokugyo-stage">
+            <div class="mokugyo-ripple"></div>
+            <div class="mokugyo-ripple r2"></div>
+            <img class="mokugyo-body" src="/assets/mokugyo.png" alt="">
+            <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="">
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div id="global-sync-title" class="sync-banner-title">Syncing Google Recorder Vault…</div>
+            <div id="global-sync-sub" class="sync-banner-sub">Checking cloud recordings…</div>
+          </div>
+        </div>
+        <div class="sync-pills">
+          <span id="global-sync-count" class="sync-stat">0 / 0</span>
+          <span id="global-sync-new" class="sync-stat new">↓ New: 0</span>
+          <span id="global-sync-ok" class="sync-stat ok">✓ In Vault: 0</span>
+          <span id="global-sync-err" class="sync-stat err" style="display:none;">⚠ Errors: 0</span>
+          <button type="button" id="global-sync-dismiss" class="ghost xs" style="display:none;" onclick="dismissSyncBanner()">✕ Dismiss</button>
+        </div>
+      </div>
+      <div class="sync-bar-track">
+        <div id="global-sync-bar" class="sync-bar-fill indeterminate"></div>
+      </div>
+      <div id="global-sync-log" class="sync-log" style="display:none;"></div>
+    </div>
+
     <div id="auth-gate" class="auth-gate">
       <strong>Bearer Token Required (Intranet Mode)</strong>
       <p class="muted" style="margin:6px 0 10px;">This request arrived over LAN. Paste the Bearer token generated on the host machine to authenticate this browser session.</p>
@@ -1389,6 +1486,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     // Accounts, Live Browser Discovery & Watcher polling state
     let accountPollTimer = null;
     let syncPollTimer = null;
+    let dismissedSyncJobId = null;
+    let lastSyncDownloadedCount = 0;
     let browserPollTimer = null;
     let modalBrowsers = [];
     let selectedBrowserId = 'chrome';
@@ -2781,24 +2880,105 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         ? ('Active' + (hb.last_run_at ? ' · ' + formatTimestamp(hb.last_run_at) : ''))
         : 'Stopped';
 
-      // Sync job loader
+      // Global + Accounts Live Sync Progress Banner
       const job = data.sync_job;
       const jobLoader = document.getElementById('sync-job-loader');
       const jobText = document.getElementById('sync-job-text');
-      if (job && job.status === 'running') {
-        jobText.textContent = job.message || 'Syncing recordings…';
-        jobLoader.classList.add('active');
-        if (!syncPollTimer) {
-          syncPollTimer = setInterval(refreshWatcherOverview, 1500);
+      const banner = document.getElementById('global-sync-banner');
+      const bTitle = document.getElementById('global-sync-title');
+      const bSub = document.getElementById('global-sync-sub');
+      const bCount = document.getElementById('global-sync-count');
+      const bNew = document.getElementById('global-sync-new');
+      const bOk = document.getElementById('global-sync-ok');
+      const bErr = document.getElementById('global-sync-err');
+      const bBar = document.getElementById('global-sync-bar');
+      const bLog = document.getElementById('global-sync-log');
+      const bDismiss = document.getElementById('global-sync-dismiss');
+      const bMoku = document.getElementById('global-sync-mokugyo');
+
+      if (job && job.job_id && job.job_id !== dismissedSyncJobId) {
+        const prog = job.progress || {};
+        const cur = Number(prog.current || 0);
+        const tot = Number(prog.total || 0);
+        const pct = Number(prog.pct || 0);
+        const dl = Number(prog.downloaded_count || 0);
+        const okc = Number(prog.updated_count || 0);
+        const errc = Number(prog.error_count || 0);
+        const isRunning = job.status === 'running';
+
+        if (banner) {
+          banner.className = 'sync-banner visible' + (isRunning ? '' : (' ' + (job.status || 'completed')));
+        }
+        if (bMoku) bMoku.style.display = isRunning ? 'block' : 'none';
+        if (bDismiss) bDismiss.style.display = isRunning ? 'none' : 'inline-flex';
+        if (bTitle) {
+          const acctTag = prog.account_email || prog.account || job.account || 'all accounts';
+          bTitle.textContent = isRunning
+            ? ('Live Vault Sync — ' + acctTag + (tot > 0 ? (' (' + pct + '%)') : ''))
+            : (job.status === 'failed' ? 'Vault Sync Failed' : 'Vault Sync Complete');
+        }
+        if (bSub) {
+          if (isRunning && prog.current_title) {
+            const verb = prog.current_action === 'downloading' ? 'Downloading: ' : (prog.current_action === 'in_vault' ? 'Verified: ' : '');
+            bSub.textContent = verb + prog.current_title;
+          } else {
+            bSub.textContent = job.message || 'Working…';
+          }
+        }
+        if (bCount) bCount.textContent = tot > 0 ? (cur + ' / ' + tot) : (isRunning ? 'Listing…' : 'Done');
+        if (bNew) bNew.textContent = '↓ New: ' + dl;
+        if (bOk) bOk.textContent = '✓ In Vault: ' + okc;
+        if (bErr) {
+          bErr.style.display = errc > 0 ? 'inline-flex' : 'none';
+          bErr.textContent = '⚠ Errors: ' + errc;
+        }
+        if (bBar) {
+          if (isRunning && tot === 0) {
+            bBar.className = 'sync-bar-fill indeterminate';
+            bBar.style.width = '';
+          } else {
+            bBar.className = 'sync-bar-fill';
+            bBar.style.width = (isRunning ? Math.max(3, pct) : 100) + '%';
+          }
+        }
+        if (bLog) {
+          const logs = Array.isArray(prog.recent_log) ? prog.recent_log : [];
+          if (logs.length) {
+            bLog.style.display = 'block';
+            bLog.textContent = logs.slice(-12).join('\n');
+            bLog.scrollTop = bLog.scrollHeight;
+          } else {
+            bLog.style.display = 'none';
+          }
+        }
+
+        if (isRunning) {
+          if (jobText) jobText.textContent = job.message || 'Syncing recordings…';
+          if (jobLoader) jobLoader.classList.add('active');
+          if (dl > lastSyncDownloadedCount) {
+            lastSyncDownloadedCount = dl;
+            loadVaultList();
+          }
+          if (!syncPollTimer) {
+            syncPollTimer = setInterval(refreshWatcherOverview, 900);
+          }
+        } else {
+          if (jobLoader) jobLoader.classList.remove('active');
+          if (syncPollTimer) {
+            clearInterval(syncPollTimer);
+            syncPollTimer = null;
+            loadVaultList();
+            refreshAccounts(true);
+            if (job.status === 'completed') showWatcherToast(job.message || 'Sync complete.', errc > 0);
+            else if (job.status === 'failed') showWatcherToast(job.message || job.error || 'Sync failed.', true);
+          }
         }
       } else {
-        jobLoader.classList.remove('active');
+        if (banner) banner.classList.remove('visible');
+        if (jobLoader) jobLoader.classList.remove('active');
         if (syncPollTimer) {
           clearInterval(syncPollTimer);
           syncPollTimer = null;
-          loadVaultList();
-          if (job && job.status === 'completed') showWatcherToast(job.message || 'Sync complete.', false);
-          else if (job && job.status === 'failed') showWatcherToast(job.message || job.error || 'Sync failed.', true);
         }
       }
 
@@ -2899,8 +3079,25 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    function dismissSyncBanner() {
+      if (lastWatcherData && lastWatcherData.sync_job && lastWatcherData.sync_job.job_id) {
+        dismissedSyncJobId = lastWatcherData.sync_job.job_id;
+      }
+      const banner = document.getElementById('global-sync-banner');
+      if (banner) banner.classList.remove('visible');
+    }
+
     async function triggerSyncNow(accountAlias) {
+      dismissedSyncJobId = null;
+      lastSyncDownloadedCount = 0;
       const profile = document.getElementById('sync-profile')?.value || 'balanced';
+      const banner = document.getElementById('global-sync-banner');
+      if (banner) {
+        banner.className = 'sync-banner visible';
+        document.getElementById('global-sync-title').textContent = 'Starting Vault Sync…';
+        document.getElementById('global-sync-sub').textContent = accountAlias ? ('Connecting to ' + accountAlias + '…') : 'Connecting to all accounts…';
+        document.getElementById('global-sync-bar').className = 'sync-bar-fill indeterminate';
+      }
       try {
         const resp = await fetch('/api/v1/watcher', {
           method: 'POST',

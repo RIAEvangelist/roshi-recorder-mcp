@@ -842,17 +842,24 @@ class HostingManager:
         for prof in store.list_accounts():
             safe = _safe_account_entry(prof)
             alias_low = safe["alias"].lower()
+            email_low = str(safe.get("email") or "").lower()
+            local_part = email_low.split("@", 1)[0] if "@" in email_low else ""
             connected_keys.add(alias_low)
-            if safe.get("email"):
-                connected_keys.add(safe["email"].lower())
-            vc = count_map.get(alias_low) or count_map.get(str(safe.get("email") or "").lower())
+            if email_low:
+                connected_keys.add(email_low)
+            if local_part:
+                connected_keys.add(local_part)
+            matched_count = 0
+            for key_cand in {alias_low, email_low, local_part}:
+                if key_cand and key_cand in count_map:
+                    matched_count += int(count_map[key_cand]["count"])
             has_matching_rule = any(
                 r.get("enabled", True)
                 and (not r.get("account") or str(r.get("account")).lower() == alias_low)
                 and r.get("action") in ("sync", "transcribe")
                 for r in rules
             )
-            safe["vault_recording_count"] = int(vc["count"]) if vc else 0
+            safe["vault_recording_count"] = matched_count
             safe["auto_sync_configured"] = bool(safe.get("has_cookies"))
             safe["auto_sync_live"] = bool(wst.get("running") and safe.get("has_cookies") and (has_matching_rule or not rules))
             safe["tracked_remote_count"] = int(wst.get("tracked_accounts", {}).get(safe["alias"], 0))
@@ -942,9 +949,68 @@ class HostingManager:
                     ),
                     "started_at": _utc_now_iso(),
                     "finished_at": "",
+                    "progress": {
+                        "stage": "starting",
+                        "account": acct or "all",
+                        "account_email": "",
+                        "account_index": 1,
+                        "accounts_total": 1,
+                        "current": 0,
+                        "total": 0,
+                        "pct": 0,
+                        "current_title": "",
+                        "current_action": "starting",
+                        "downloaded_count": 0,
+                        "updated_count": 0,
+                        "skipped_count": 0,
+                        "error_count": 0,
+                        "last_error": "",
+                        "recent_log": [],
+                    },
                     "result": None,
                     "error": "",
                 }
+
+            def _on_progress(ev: dict[str, Any]) -> None:
+                now_hms = _dt.datetime.now().strftime("%H:%M:%S")
+                with self._sync_job_lock:
+                    if not self._sync_job or self._sync_job.get("job_id") != job_id:
+                        return
+                    prog = self._sync_job.setdefault("progress", {})
+                    cur = int(ev.get("current", prog.get("current", 0)) or 0)
+                    tot = int(ev.get("total", prog.get("total", 0)) or 0)
+                    pct = int(round((cur / tot) * 100)) if tot > 0 else 0
+                    prog["stage"] = str(ev.get("stage") or prog.get("stage") or "syncing")
+                    prog["account"] = str(ev.get("account") or prog.get("account") or "")
+                    prog["account_email"] = str(ev.get("account_email") or prog.get("account_email") or "")
+                    if "account_index" in ev:
+                        prog["account_index"] = int(ev["account_index"])
+                    if "accounts_total" in ev:
+                        prog["accounts_total"] = int(ev["accounts_total"])
+                    prog["current"] = cur
+                    prog["total"] = tot
+                    prog["pct"] = min(100, max(0, pct))
+                    prog["current_title"] = str(ev.get("current_title") or "")
+                    prog["current_action"] = str(ev.get("current_action") or "")
+                    prog["downloaded_count"] = int(ev.get("downloaded_count", prog.get("downloaded_count", 0)) or 0)
+                    prog["updated_count"] = int(ev.get("updated_count", prog.get("updated_count", 0)) or 0)
+                    prog["skipped_count"] = int(ev.get("skipped_count", prog.get("skipped_count", 0)) or 0)
+                    prog["error_count"] = int(ev.get("error_count", prog.get("error_count", 0)) or 0)
+                    if ev.get("last_error"):
+                        prog["last_error"] = _sanitize_error_text(str(ev["last_error"]))
+                    if ev.get("log_line"):
+                        logs = list(prog.get("recent_log") or [])
+                        logs.append(f"[{now_hms}] {_sanitize_error_text(str(ev['log_line']))}")
+                        prog["recent_log"] = logs[-40:]
+                    acct_label = prog["account_email"] or prog["account"] or "vault"
+                    if tot > 0:
+                        self._sync_job["message"] = (
+                            f"Syncing {acct_label}: {cur}/{tot} ({prog['pct']}%) — "
+                            f"{prog['downloaded_count']} new, {prog['updated_count']} in vault"
+                            + (f", {prog['error_count']} error(s)" if prog["error_count"] else "")
+                        )
+                    else:
+                        self._sync_job["message"] = f"Listing cloud recordings for {acct_label}…"
 
             def _sync_worker() -> None:
                 from .client import RecorderClient
@@ -962,6 +1028,7 @@ class HostingManager:
                             pol,
                             account=acct,
                             resource_profile=profile,
+                            progress_callback=_on_progress,
                         )
                     else:
                         out = sync_all_accounts(
@@ -969,16 +1036,33 @@ class HostingManager:
                             vault,
                             pol,
                             resource_profile=profile,
+                            progress_callback=_on_progress,
                         )
                     with self._sync_job_lock:
                         if self._sync_job and self._sync_job.get("job_id") == job_id:
                             self._sync_job["status"] = "completed"
                             self._sync_job["finished_at"] = _utc_now_iso()
                             self._sync_job["result"] = out
-                            dl = out.get("downloaded_audio_count")
-                            if dl is None and isinstance(out.get("accounts"), list):
-                                dl = sum(int(a.get("downloaded_audio_count", 0)) for a in out["accounts"] if isinstance(a, dict))
-                            self._sync_job["message"] = f"Sync complete ({dl or 0} new audio file(s) downloaded)."
+                            if isinstance(out.get("results"), list):
+                                items = [a for a in out["results"] if isinstance(a, dict)]
+                            else:
+                                items = [out] if isinstance(out, dict) else []
+                            dl = sum(int(a.get("downloaded_audio_count", 0)) for a in items)
+                            upd = sum(int(a.get("updated_metadata_count", 0)) for a in items)
+                            errs = sum(int(a.get("error_count", 0)) for a in items)
+                            tot_cloud = sum(int(a.get("cloud_total", 0)) for a in items)
+                            prog = self._sync_job.setdefault("progress", {})
+                            prog["stage"] = "completed"
+                            prog["pct"] = 100
+                            prog["current"] = tot_cloud
+                            prog["total"] = tot_cloud
+                            prog["downloaded_count"] = dl
+                            prog["updated_count"] = upd
+                            prog["error_count"] = errs
+                            self._sync_job["message"] = (
+                                f"Sync complete ({tot_cloud} checked): {dl} new downloaded, {upd} already in vault"
+                                + (f", {errs} error(s)." if errs else ".")
+                            )
                 except Exception as exc:
                     safe_err = _sanitize_error_text(str(exc)) or "Sync failed"
                     with self._sync_job_lock:
@@ -986,6 +1070,7 @@ class HostingManager:
                             self._sync_job["status"] = "failed"
                             self._sync_job["finished_at"] = _utc_now_iso()
                             self._sync_job["error"] = safe_err
+                            self._sync_job.setdefault("progress", {})["stage"] = "failed"
                             self._sync_job["message"] = f"Sync failed: {safe_err}"
 
             threading.Thread(target=_sync_worker, daemon=True, name=f"{SERVICE_ID}-sync").start()

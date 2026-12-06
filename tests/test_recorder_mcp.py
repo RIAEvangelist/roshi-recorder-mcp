@@ -557,10 +557,53 @@ class TestVaultAudioSyncAndWatcher(unittest.TestCase):
 
             fake_client.download_audio_file.side_effect = _fake_download
 
-            # 1. Sync downloads recording + SHA-256
-            sres = sync_account(fake_client, vault, pol, account="personal")
+            # 1. Sync downloads recording + SHA-256 (and emits live progress events)
+            progress_events: list[dict] = []
+            sres = sync_account(
+                fake_client,
+                vault,
+                pol,
+                account="personal",
+                progress_callback=progress_events.append,
+            )
             self.assertEqual(sres["downloaded_audio_count"], 1)
             self.assertEqual(sres["removed_remotely_count"], 0)
+            self.assertTrue(any(ev.get("current_action") == "downloaded" for ev in progress_events))
+
+            # 1b. When share_id != recording_id, PlaybackService RPCs must use share_id
+            diff_rec = dict(rec1)
+            diff_rec.pop("audio_url", None)
+            diff_rec["recording_id"] = "device-uuid-1111"
+            diff_rec["share_id"] = "share-uuid-2222"
+            diff_info = dict(diff_rec)
+            diff_info["audio_url"] = "https://usercontent.recorder.google.com/download/playback/share-uuid-2222"
+            fake_client.list_recordings.return_value = {
+                "account": "personal",
+                "account_email": "roshi@example.com",
+                "count": 1,
+                "has_more": False,
+                "next_cursor_epoch": None,
+                "recordings": [diff_rec],
+            }
+            fake_client.get_recording_info.reset_mock()
+            fake_client.get_recording_info.return_value = diff_info
+            sres2 = sync_account(fake_client, vault, pol, account="personal", detect_remote_deletions=False)
+            self.assertEqual(sres2["downloaded_audio_count"], 1)
+            fake_client.get_recording_info.assert_called_with("share-uuid-2222", account="personal")
+            fake_client.get_transcription.assert_called_with(
+                "share-uuid-2222", account="personal", speakers=diff_info.get("speakers")
+            )
+
+            # Restore rec1 for watcher test below
+            fake_client.list_recordings.return_value = {
+                "account": "personal",
+                "account_email": "roshi@example.com",
+                "count": 1,
+                "has_more": False,
+                "next_cursor_epoch": None,
+                "recordings": [rec1],
+            }
+            fake_client.get_recording_info.return_value = rec1
 
             # 2. Watcher detects added, then removed!
             watcher = RecorderWatchEngine(fake_client, vault, pol, config_dir=base / "cfg")

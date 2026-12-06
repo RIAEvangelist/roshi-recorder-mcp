@@ -263,9 +263,10 @@ class RecorderClient:
         info = parse_recording_info_response(raw)
         info["account"] = profile.alias
         info["account_email"] = profile.email
-        if not info.get("audio_url") and info.get("recording_id"):
+        playback_id = info.get("share_id") or info.get("recording_id") or recording_id
+        if not info.get("audio_url") and playback_id:
             info["audio_url"] = (
-                f"https://usercontent.recorder.google.com/download/playback/{info['recording_id']}"
+                f"https://usercontent.recorder.google.com/download/playback/{playback_id}"
             )
         return info
 
