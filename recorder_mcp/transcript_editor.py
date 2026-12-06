@@ -719,26 +719,55 @@ def edit_and_sync_transcript(
     }
 
 
+SPEAKER_INFERENCE_SYSTEM_PROMPT = (
+    "You are an objective forensic & conversational speaker-identification analyst inside Roshi's Recorder MCP. "
+    "Always do your best to infer the name, title/role, or both for every speaker cluster based on full context: "
+    "spoken self-introductions (including single-word intros like 'Hi, I'm Brandon' or 'Thank you for calling X, this is Sarah'), "
+    "greetings and direct-address reply pairing across nearby turns ('Hey Isaac, how are you?' -> replying cluster), "
+    "legal/courtroom/police/medical/counseling/family/customer-service role cues, recording title/account metadata, and confirmed speakers. "
+    "Never leave a speaker as generic 'Speaker' / 'Speaker 1' when context supports an honest inferred name, title/role, or both. "
+    "Never fabricate a proper name not grounded in speech, direct address, or metadata/roster; when only a role/title is supported, use that title/role."
+)
+
 _GENERIC_SPEAKER_RE = re.compile(
-    r"^(speaker(\s*\d+)?|d\d+|unknown(\s*speaker)?|caller(\s*\d+)?|participant(\s*\d+)?)$",
+    r"^(speaker(\s*\d+)?|d\d+|unknown(\s*speaker)?|unidentified(\s*speaker)?|caller(\s*\d+)?|participant(\s*\d+)?)$",
     re.IGNORECASE,
 )
+
+
+def _is_generic_speaker(label: str | None) -> bool:
+    s = str(label or "").strip()
+    return (not s) or bool(_GENERIC_SPEAKER_RE.match(s))
+
+
 _SELF_INTRO_RE = re.compile(
-    r"\b(?:this\s+is|my\s+name\s+is|i'?m)\s+"
-    r"((?:Officer|Detective|Sergeant|Sgt\.?|Lieutenant|Lt\.?|Doctor|Dr\.?|Judge|Attorney|Counselor|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z]{2,18}|[A-Z][a-z]{2,18})\b"
+    r"\b(?:this\s+is|my\s+name\s+is|i'?m|i\s+am)\s+"
+    r"((?:Officer|Detective|Sergeant|Sgt\.?|Lieutenant|Lt\.?|Doctor|Dr\.?|Judge|Commissioner|Attorney|Counselor|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z]{2,18}(?:\s+[A-Z][a-z'-]{2,18})?|[A-Z][a-z]{2,18}(?:\s+[A-Z][a-z'-]{2,18})?)\b"
 )
 _DIRECT_ADDR_RE = re.compile(
-    r"(?:^|[.!?]\s+|\b(?:hey|hi|hello|okay|ok|well|listen|thank\s+you|thanks|sorry|please)\s+)"
-    r"([A-Z][a-z]{2,18})(?=[,!?]|\s+(?:can|could|will|would|did|do|are|you|please|I)\b)"
+    r"(?:^|[.!?]\s+|\b(?:(?:hello|hi|hey)(?:,?\s+(?:hey|hi|there))?|okay|ok|well|listen|thank\s+you|thanks|sorry|please),?\s+)"
+    r"((?:Officer|Detective|Sergeant|Sgt\.?|Doctor|Dr\.?|Judge|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z'-]{2,18}|[A-Z][a-z'-]{2,18})"
+    r"(?=[,!?]|\s+(?:how|can|could|will|would|did|do|are|you|please|I)\b|$)"
 )
+_ROLE_CONTEXT_RULES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(court (?:is in|of) recess|this court (?:finds|orders|denies|grants)|on today's calendar|temporary judge)\b", re.I), "Judge / The Court"),
+    (re.compile(r"\b(police department|this is dispatch|send an officer|badge number|watch commander|precinct \d+|incident report number)\b", re.I), "Officer / Dispatch"),
+    (re.compile(r"\b(my client|opposing counsel|on behalf of my client|retainer agreement|attorney[- ]client)\b", re.I), "Attorney / Counsel"),
+    (re.compile(r"\b(thank you for calling|how can i help you|how may i (?:help|assist|direct)|this call (?:is|may be) recorded|pull up your account)\b", re.I), "Representative"),
+    (re.compile(r"\b(what is it that you feel like i can do|how are you (?:coping|holding up|feeling)|safety plan|as your (?:counselor|therapist|advocate))\b", re.I), "Advisor / Counselor"),
+    (re.compile(r"\b(your prescription|dosage|diagnosis|lab results|your symptoms|medical chart)\b", re.I), "Doctor / Clinician"),
+    (re.compile(r"\b(supervised visitation|visitation supervisor|monitoring the visit)\b", re.I), "Visitation Supervisor"),
+]
 _NON_NAME_WORDS = {
     "the", "and", "that", "this", "what", "when", "where", "there", "here", "sorry", "sure", "okay",
     "fine", "good", "great", "right", "just", "going", "calling", "trying", "looking", "asking",
     "talking", "saying", "working", "waiting", "getting", "having", "making", "doing", "ready",
-    "back", "here", "still", "also", "very", "much", "really", "actually", "basically", "obviously",
+    "back", "still", "also", "very", "much", "really", "actually", "basically", "obviously",
     "court", "police", "office", "today", "tomorrow", "yesterday", "monday", "tuesday", "wednesday",
     "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "june",
-    "july", "august", "september", "october", "november", "december",
+    "july", "august", "september", "october", "november", "december", "well", "hey", "hello", "hi",
+    "thanks", "thank", "please", "listen", "everyone", "anybody", "someone", "nothing", "everything",
+    "better", "worse", "happy", "glad", "afraid", "scared", "tired", "busy", "free", "open",
 }
 
 
@@ -752,13 +781,83 @@ def extract_confirmed_speaker_roster(turns: list[dict[str, Any]], speakers: dict
     for t in turns:
         sources.append(str(t.get("speaker") or "").strip())
     for name in sources:
-        if not name or _GENERIC_SPEAKER_RE.match(name):
+        if _is_generic_speaker(name):
             continue
         low = name.lower()
         if low not in seen_low:
             seen_low.add(low)
             roster.append(name)
     return roster
+
+
+def _infer_clusters_via_local_llm(
+    turns: list[dict[str, Any]],
+    unresolved_cks: list[str],
+    *,
+    cluster_key_fn: Any,
+    known_map: dict[str, str],
+    title: str = "",
+) -> dict[str, dict[str, str]]:
+    """Ask any running local LLM (via Roshi Environment/Model Manager) to infer speaker names/titles."""
+    if not unresolved_cks or not turns:
+        return {}
+    try:
+        from .intelligence import _discover_running_local_llm
+    except Exception:
+        return {}
+    llm = _discover_running_local_llm()
+    if not llm:
+        return {}
+    import ssl
+    import urllib.request
+
+    lines = []
+    for t in turns[:140]:
+        ck = cluster_key_fn(t)
+        txt = " ".join(str(t.get("text") or "").split())
+        if txt:
+            lines.append(f"[{ck}] {txt[:220]}")
+    known_str = ", ".join(f"{k}={v}" for k, v in known_map.items())
+    user_prompt = (
+        f"Recording title: {title or 'Audio recording'}\n"
+        f"Already known clusters: {known_str or 'None'}\n"
+        f"Unresolved clusters to infer: {', '.join(unresolved_cks)}\n\n"
+        "Return ONLY valid JSON mapping each unresolved cluster key to:\n"
+        '{"label": "Name, Title, or Name (Title)", "evidence": "brief context quote"}\n\n'
+        "Transcript excerpt:\n" + "\n".join(lines)[:9000]
+    )
+    ep = llm["endpoint"]
+    chat_url = ep if ep.endswith("/chat/completions") else (f"{ep}/v1/chat/completions" if not ep.endswith("/v1") else f"{ep}/chat/completions")
+    payload = {
+        "model": llm["model"],
+        "temperature": 0.1,
+        "max_tokens": 500,
+        "messages": [
+            {"role": "system", "content": SPEAKER_INFERENCE_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    ctx = ssl._create_unverified_context()
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ctx),
+    )
+    req = urllib.request.Request(
+        chat_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener.open(req, timeout=20.0) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        content = str(body["choices"][0]["message"]["content"]).strip()
+        if content.startswith("```"):
+            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.S).strip()
+        parsed = json.loads(content)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
 
 
 def _persist_synced_transcript(
@@ -832,16 +931,19 @@ def reanalyze_speakers_in_transcript(
     recording_id: str,
     *,
     re_render_job: bool = True,
+    use_local_llm: bool = True,
 ) -> dict[str, Any]:
-    """Re-analyze & reconcile speaker attribution across all turns after a speaker change.
+    """Re-analyze & infer speaker names, titles/roles, or both across all turns from full context.
 
     1. Propagates any confirmed user-renamed speaker on a cluster (`cluster_id` / `speaker_id`)
-       to remaining generic turns in that same cluster.
-    2. Infers names for still-generic clusters via self-introductions ("this is ...") and
-       direct-address turn-pairing ("Hey Brandon, ..." -> replying cluster), preferring names
-       from the confirmed roster.
-    3. Unifies duplicate speaker IDs sharing the same confirmed speaker name.
-    4. Syncs all transcript versions (JSON/TXT/MD/SRT/VTT/Court PDF/DOCX + SQLite FTS5).
+       to ALL remaining generic/blank turns in that same cluster.
+    2. Infers names via self-introductions ("This is ...", "I'm ...") and greeting/direct-address
+       pairing across a 1-4 turn distinct-cluster reply window ("Hello, hey, Isaac..." -> replying cluster).
+    3. Infers contextual titles/roles (Judge, Officer/Dispatch, Attorney/Counsel, Advisor/Counselor,
+       Doctor/Clinician, Representative, Visitation Supervisor) and combines Name + Title when both apply.
+    4. Calls any running local LLM (via Roshi Environment / Model Manager) with SPEAKER_INFERENCE_SYSTEM_PROMPT
+       for clusters that remain unresolved.
+    5. Syncs all transcript versions (JSON/TXT/MD/SRT/VTT/Court PDF/DOCX + SQLite FTS5).
     """
     from collections import Counter
 
@@ -871,13 +973,19 @@ def reanalyze_speakers_in_transcript(
             return f"c:{cid}"
         return f"s:{int(t.get('speaker_id') or 1)}"
 
+    all_clusters: list[str] = []
+    for t in turns:
+        ck = _cluster_key(t)
+        if ck not in all_clusters:
+            all_clusters.append(ck)
+
     # Step 1: Discover confirmed non-generic speaker names per cluster (user edits win)
     cluster_named_votes: dict[str, Counter[str]] = {}
     for t in turns:
         ck = _cluster_key(t)
         sp = str(t.get("speaker") or "").strip()
-        if sp and not _GENERIC_SPEAKER_RE.match(sp):
-            weight = 3 if t.get("correction_history") else 1
+        if not _is_generic_speaker(sp):
+            weight = 4 if t.get("correction_history") else 1
             cluster_named_votes.setdefault(ck, Counter())[sp] += weight
 
     cluster_resolved: dict[str, tuple[str, str]] = {}
@@ -885,30 +993,47 @@ def reanalyze_speakers_in_transcript(
         winner, _ = votes.most_common(1)[0]
         cluster_resolved[ck] = (winner, "user_cluster_propagation")
 
-    # Step 2: Infer names for still-generic clusters via self-introductions & direct-address pairing
+    # Step 2: Infer names & roles for still-generic clusters (1..4 turn distinct-cluster reply lookahead!)
     intro_votes: dict[str, Counter[str]] = {}
     addr_votes: dict[str, Counter[str]] = {}
+    role_votes: dict[str, Counter[str]] = {}
     roster_low = {n.lower(): n for n in extract_confirmed_speaker_roster(turns, pub.get("speakers"))}
 
     for idx, t in enumerate(turns):
         ck = _cluster_key(t)
         txt = str(t.get("text") or "")
+        if not txt:
+            continue
+
+        # Contextual role/title cues on this cluster
+        for rpat, rlabel in _ROLE_CONTEXT_RULES:
+            if rpat.search(txt):
+                role_votes.setdefault(ck, Counter())[rlabel] += 2
+
         if ck not in cluster_resolved:
             for m in _SELF_INTRO_RE.finditer(txt):
                 cand = " ".join(m.group(1).split()).strip(".,;:")
-                if cand and cand.split()[-1].lower() not in _NON_NAME_WORDS:
-                    intro_votes.setdefault(ck, Counter())[cand] += 2
-        # Direct address on turn `idx` -> likely names the replying cluster on turn `idx + 1`
-        if idx + 1 < len(turns):
-            next_ck = _cluster_key(turns[idx + 1])
-            if next_ck != ck and next_ck not in cluster_resolved:
-                for m in _DIRECT_ADDR_RE.finditer(txt):
-                    cand = m.group(1).strip()
-                    if cand.lower() in _NON_NAME_WORDS:
-                        continue
-                    canonical = roster_low.get(cand.lower(), cand)
-                    weight = 2 if cand.lower() in roster_low else 1
-                    addr_votes.setdefault(next_ck, Counter())[canonical] += weight
+                parts = cand.split()
+                if parts and parts[-1].lower() not in _NON_NAME_WORDS and parts[0].lower() not in _NON_NAME_WORDS:
+                    intro_votes.setdefault(ck, Counter())[cand] += 3
+
+        # Direct address / greeting on turn `idx` -> find FIRST replying turn from a DIFFERENT cluster (within 4 turns)
+        next_ck = None
+        for look_idx in range(idx + 1, min(len(turns), idx + 5)):
+            cand_ck = _cluster_key(turns[look_idx])
+            if cand_ck != ck:
+                next_ck = cand_ck
+                break
+        if next_ck and next_ck not in cluster_resolved:
+            for m in _DIRECT_ADDR_RE.finditer(txt):
+                cand = " ".join(m.group(1).split()).strip(".,;:")
+                parts = cand.split()
+                if not parts or parts[-1].lower() in _NON_NAME_WORDS or parts[0].lower() in _NON_NAME_WORDS:
+                    continue
+                canonical = roster_low.get(cand.lower(), cand)
+                is_opening_greet = bool(re.search(r"\b(?:hello|hi|hey)\b", txt, re.I)) and idx <= 8
+                weight = 3 if (is_opening_greet or cand.lower() in roster_low) else 1
+                addr_votes.setdefault(next_ck, Counter())[canonical] += weight
 
     used_names = {v[0].lower() for v in cluster_resolved.values()}
     for ck, votes in intro_votes.items():
@@ -916,7 +1041,9 @@ def reanalyze_speakers_in_transcript(
             continue
         cand, _ = votes.most_common(1)[0]
         if cand.lower() not in used_names:
-            cluster_resolved[ck] = (cand, "self_introduction")
+            role_suffix = role_votes[ck].most_common(1)[0][0] if ck in role_votes else ""
+            final_lbl = f"{cand} ({role_suffix})" if (role_suffix and role_suffix.lower() not in cand.lower()) else cand
+            cluster_resolved[ck] = (final_lbl, "self_introduction")
             used_names.add(cand.lower())
 
     for ck, votes in addr_votes.items():
@@ -924,10 +1051,37 @@ def reanalyze_speakers_in_transcript(
             continue
         cand, cnt = votes.most_common(1)[0]
         if cnt >= 2 and cand.lower() not in used_names:
-            cluster_resolved[ck] = (cand, "direct_address_pairing")
+            role_suffix = role_votes[ck].most_common(1)[0][0] if ck in role_votes else ""
+            final_lbl = f"{cand} ({role_suffix})" if (role_suffix and role_suffix.lower() not in cand.lower()) else cand
+            cluster_resolved[ck] = (final_lbl, "direct_address_pairing")
             used_names.add(cand.lower())
 
-    # Step 3: Apply resolved names to generic turns and unify speaker_id by final speaker name
+    # Apply pure contextual role/title for clusters where no proper name was spoken
+    for ck, votes in role_votes.items():
+        if ck in cluster_resolved:
+            continue
+        role_lbl, _ = votes.most_common(1)[0]
+        cluster_resolved[ck] = (role_lbl, "role_heuristic")
+
+    # Step 3: Optional Local LLM contextual inference via Roshi Model Manager for remaining unresolved clusters
+    unresolved_cks = [ck for ck in all_clusters if ck not in cluster_resolved]
+    if use_local_llm and unresolved_cks:
+        known_simple = {ck: val[0] for ck, val in cluster_resolved.items()}
+        llm_res = _infer_clusters_via_local_llm(
+            turns,
+            unresolved_cks,
+            cluster_key_fn=_cluster_key,
+            known_map=known_simple,
+            title=str(pub.get("title") or ""),
+        )
+        for ck in unresolved_cks:
+            entry = llm_res.get(ck)
+            if isinstance(entry, dict):
+                lbl = str(entry.get("label") or "").strip()
+                if lbl and not _is_generic_speaker(lbl):
+                    cluster_resolved[ck] = (lbl, "context_llm")
+
+    # Step 4: Apply resolved names/titles to generic/blank turns and unify speaker_id cleanly
     now = _utc_now_iso()
     turns_updated = 0
     speaker_renames: dict[str, str] = {}
@@ -937,31 +1091,33 @@ def reanalyze_speakers_in_transcript(
     for t in turns:
         ck = _cluster_key(t)
         cur_sp = str(t.get("speaker") or "").strip()
-        if ck in cluster_resolved and _GENERIC_SPEAKER_RE.match(cur_sp):
+        if ck in cluster_resolved and _is_generic_speaker(cur_sp):
             new_sp, method = cluster_resolved[ck]
             if new_sp != cur_sp:
+                old_disp = cur_sp or f"Speaker {int(t.get('speaker_id') or 1)}"
                 hist = t.setdefault("correction_history", [])
                 hist.append(
                     {
                         "at": now,
                         "reason": f"Speaker diarization re-analysis ({method})",
-                        "previous_speaker": cur_sp,
-                        "old_speaker": cur_sp,
+                        "previous_speaker": old_disp,
+                        "old_speaker": old_disp,
                         "new_speaker": new_sp,
                     }
                 )
-                speaker_renames[cur_sp] = new_sp
+                speaker_renames[old_disp] = new_sp
                 t["speaker"] = new_sp
                 turns_updated += 1
                 if ck not in recorded_ck:
                     recorded_ck.add(ck)
-                    inferences.append({"cluster": ck, "from": cur_sp, "to": new_sp, "method": method})
+                    inferences.append({"cluster": ck, "from": old_disp, "to": new_sp, "method": method})
 
     # Re-index speaker_id cleanly so unified speakers share one consistent ID
     name_to_sid: dict[str, int] = {}
     speakers_map: dict[str, str] = {}
     for t in turns:
-        sp = str(t.get("speaker") or "Speaker 1").strip() or "Speaker 1"
+        sp = str(t.get("speaker") or "").strip() or f"Speaker {int(t.get('speaker_id') or 1)}"
+        t["speaker"] = sp
         low = sp.lower()
         if low not in name_to_sid:
             sid = len(name_to_sid) + 1

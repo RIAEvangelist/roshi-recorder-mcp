@@ -70,6 +70,12 @@ mcp = MCPServer(
     instructions=(
         "Manage, search, listen to, clip, sync, watch, and archive Google Recorder "
         "(recorder.google.com) recordings and local audio vaults across devices. "
+        "MANDATORY SPEAKER INFERENCE POLICY: When transcribing, diarizing, or analyzing speakers, always do "
+        "your best to infer the title, name, or both of every speaker based on full context (self-introductions, "
+        "greeting/direct-address reply pairing across nearby turns, legal/police/medical/counseling/family/service "
+        "role cues, recording title/account metadata, and known speaker rosters). Never leave speakers as generic "
+        "'Speaker' / 'Speaker 1' when context supports an honest inferred name, title/role, or both; pass any known "
+        "names as `roster` to `transcribe_recording` and disclose provenance without fabricating unsupported names. "
         "Note: recorder.google.com has no web upload/create-recording endpoint; use "
         "import_local_recording to bring external audio from any device into the unified local vault. "
         "If `transcribe_recording` (or auto-transcription) returns `status='transcription_mcp_not_installed'`, "
