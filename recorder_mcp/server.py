@@ -841,6 +841,7 @@ def sync_recordings(
     transcribe_language: str | None = None,
     transcribe_roster: list[str] | None = None,
     transcribe_label_style: str = "court_standard",
+    resource_profile: str = "balanced",
 ) -> dict[str, Any]:
     """Incrementally sync one or all Google Recorder accounts into `~/RoshiRecordings/`."""
     kwargs = dict(
@@ -859,6 +860,7 @@ def sync_recordings(
         transcribe_language=transcribe_language,
         transcribe_roster=transcribe_roster,
         transcribe_label_style=transcribe_label_style,
+        resource_profile=resource_profile,
     )
     if all_accounts:
         return sync_all_accounts(client, vault, policy, **kwargs)

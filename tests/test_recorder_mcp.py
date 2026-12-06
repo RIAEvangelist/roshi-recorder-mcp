@@ -214,6 +214,61 @@ class TestAuthAndSecurity(unittest.TestCase):
             self.assertEqual(res["account"]["labels"], [])
             self.assertTrue(res["account"]["is_default"])
 
+    def test_encrypted_cookies_domain_scoping_and_heartbeat(self) -> None:
+        from recorder_mcp.auth import build_httpx_cookies
+        from recorder_mcp.heartbeat import check_account_session
+
+        with tempfile.TemporaryDirectory() as td:
+            store = AccountStore(config_dir=td)
+            prof = store.upsert_account(AccountProfile(alias="field", email="field@example.com"))
+
+            # Simulate legacy plaintext cookies.json with same cookie name across 2 subdomains
+            legacy_path = store.accounts_dir / "field" / "cookies.json"
+            legacy_cookies = [
+                {"name": "SAPISID", "value": "google_root_val", "domain": ".google.com", "path": "/"},
+                {"name": "SIDCC", "value": "rec_sub_val", "domain": "recorder.google.com", "path": "/"},
+                {"name": "SIDCC", "value": "usercontent_val", "domain": "usercontent.recorder.google.com", "path": "/"},
+            ]
+            legacy_path.write_text(json.dumps(legacy_cookies), encoding="utf-8")
+
+            # Loading auto-migrates legacy cookies.json -> encrypted cookies.enc and deletes plaintext!
+            loaded = store.load_cookies_list(prof)
+            self.assertEqual(len(loaded), 3)
+            enc_path = store.accounts_dir / "field" / "cookies.enc"
+            self.assertTrue(enc_path.exists())
+            self.assertFalse(legacy_path.exists())
+            # Raw encrypted file must NOT contain plaintext secret values
+            enc_text = enc_path.read_text(encoding="utf-8")
+            self.assertNotIn("google_root_val", enc_text)
+            self.assertNotIn("rec_sub_val", enc_text)
+
+            # Domain-scoped httpx.Cookies jar preserves BOTH subdomain cookies without clobbering
+            jar = build_httpx_cookies(loaded)
+            self.assertEqual(jar.get("SIDCC", domain="recorder.google.com"), "rec_sub_val")
+            self.assertEqual(jar.get("SIDCC", domain="usercontent.recorder.google.com"), "usercontent_val")
+
+            # Heartbeat skips cleanly without false alerts when offline
+            with (
+                patch("recorder_mcp.heartbeat.fetch_client_config_with_cookies", side_effect=PermissionError("401")),
+                patch("recorder_mcp.heartbeat.probe_recorder_reachability", return_value=False),
+            ):
+                hb = check_account_session(store, "field", allow_headless_refresh=False, notify_on_reauth=True)
+                self.assertEqual(hb["status"], "offline_skipped")
+                self.assertFalse(hb["reauth_required"])
+
+            # Heartbeat persists sliding Set-Cookie updates when healthy
+            sliding = list(legacy_cookies) + [
+                {"name": "SIDCC", "value": "fresh_sliding_val", "domain": ".google.com", "path": "/"}
+            ]
+            with patch(
+                "recorder_mcp.heartbeat.fetch_client_config_with_cookies",
+                return_value=({"email": "field@example.com", "apiKey": "k"}, sliding),
+            ):
+                hb2 = check_account_session(store, "field")
+                self.assertEqual(hb2["status"], "healthy")
+                self.assertTrue(hb2["sliding_cookies_persisted"])
+                self.assertEqual(len(store.load_cookies_list(prof)), 4)
+
     def test_multi_account_labels_env_default_and_safe_removal(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

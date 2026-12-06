@@ -778,7 +778,7 @@ def render_dashboard_html() -> str:
       <div class="card">
         <h2>
           <span>Hosting &amp; LAN Exposure</span>
-          <a class="muted" style="font-size:0.78rem" href="{sm_esc}" target="_blank" rel="noopener">Server Manager ↗</a>
+          <a class="muted" style="font-size:0.78rem" href="{sm_esc}">Server Manager ↗</a>
         </h2>
         <p class="muted" id="mode-desc">Defaulting to strict <strong>Local Only</strong> mode. Only this computer can connect.</p>
         <div class="row" style="margin-top:14px;">
@@ -1928,6 +1928,13 @@ class HostingManager:
                     self._send_bytes(200, ctype or "application/octet-stream", asset_path.read_bytes())
                     return
 
+                if path == "/api/v1/heartbeat":
+                    allowed, _ = self._check_access()
+                    if not allowed:
+                        return
+                    self._send_json(mgr.heartbeat_status(), status=200)
+                    return
+
                 if path == "/api/v1/hosting":
                     allowed, _ = self._check_access()
                     if not allowed:
@@ -1989,6 +1996,24 @@ class HostingManager:
                         )
                         self._send_json(res, status=200)
                         return
+
+                if path == "/api/v1/heartbeat":
+                    if not is_loopback_request(self.client_address[0], self.headers):
+                        self._send_json(
+                            {"status": "error", "error": "/api/v1/heartbeat POST is restricted to loopback."},
+                            status=403,
+                        )
+                        return
+                    try:
+                        body = self._read_json()
+                    except Exception:
+                        body = {}
+                    res = mgr.run_heartbeat_once(
+                        account=str(body.get("account") or "").strip() or None,
+                        allow_headless_refresh=bool(body.get("allow_headless_refresh", True)),
+                    )
+                    self._send_json(res, status=200)
+                    return
 
                 if path in ("/api/v1/accounts/connect", "/api/v1/accounts/refresh", "/api/v1/accounts/action"):
                     if not is_loopback_request(self.client_address[0], self.headers):
@@ -2257,6 +2282,8 @@ class HostingManager:
             if sync_sm:
                 sync_server_manager(cfg, port_override=actual_port, async_call=True)
 
+            self._start_heartbeat()
+
             if background:
                 t = threading.Thread(
                     target=httpd.serve_forever,
@@ -2279,7 +2306,42 @@ class HostingManager:
             self._clear_pid_file()
         return self.hosting_status()
 
+    def _ensure_heartbeat(self) -> Any:
+        hb = getattr(self, "_heartbeat", None)
+        if hb is None:
+            from .auth import AccountStore
+            from .heartbeat import SessionHeartbeat
+
+            hb = SessionHeartbeat(store=AccountStore(config_dir=self.state_dir))
+            self._heartbeat = hb
+        return hb
+
+    def _start_heartbeat(self) -> None:
+        try:
+            self._ensure_heartbeat().start()
+        except Exception:
+            pass
+
+    def _stop_heartbeat(self) -> None:
+        hb = getattr(self, "_heartbeat", None)
+        if hb is not None:
+            try:
+                hb.stop()
+            except Exception:
+                pass
+
+    def heartbeat_status(self) -> dict[str, Any]:
+        return self._ensure_heartbeat().status()
+
+    def run_heartbeat_once(
+        self, *, account: str | None = None, allow_headless_refresh: bool = True
+    ) -> dict[str, Any]:
+        return self._ensure_heartbeat().run_once(
+            account=account, allow_headless_refresh=allow_headless_refresh
+        )
+
     def stop_server(self) -> dict[str, Any]:
+        self._stop_heartbeat()
         with self._lock:
             srv = self._server
             th = self._thread

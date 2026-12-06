@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +188,53 @@ def download_single_recording(
     }
 
 
+VALID_RESOURCE_PROFILES = ("gentle", "balanced", "max")
+
+
+def _check_ram_headroom_and_pace(resource_profile: str) -> dict[str, Any]:
+    """Enforce RAM headroom guardrails & gentle pacing per Roshi bulk-work policy."""
+    prof = (resource_profile or "balanced").strip().lower()
+    if prof not in VALID_RESOURCE_PROFILES:
+        prof = "balanced"
+    gc.collect()
+    avail_gb: float | None = None
+    pct_used: float | None = None
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                avail_gb = round(stat.ullAvailPhys / (1024**3), 2)
+                pct_used = float(stat.dwMemoryLoad)
+    except Exception:
+        pass
+
+    # Backpressure briefly if available RAM drops below 4 GB or usage > 80%
+    paused = False
+    if (avail_gb is not None and avail_gb < 4.0) or (pct_used is not None and pct_used >= 80.0):
+        paused = True
+        gc.collect()
+        time.sleep(1.5 if prof == "gentle" else 0.5)
+    elif prof == "gentle":
+        time.sleep(0.15)
+    return {"resource_profile": prof, "avail_ram_gb": avail_gb, "ram_pct_used": pct_used, "backpressure_paused": paused}
+
+
 def sync_account(
     client: RecorderClient,
     vault: RecordingsVault,
@@ -207,6 +256,7 @@ def sync_account(
     transcribe_language: str | None = None,
     transcribe_roster: list[str] | None = None,
     transcribe_label_style: str = "court_standard",
+    resource_profile: str = "balanced",
 ) -> dict[str, Any]:
     """Incrementally sync a Google Recorder account into the local vault.
 
@@ -237,6 +287,7 @@ def sync_account(
         rid = rec.get("recording_id", "")
         if not rid:
             continue
+        _check_ram_headroom_and_pace(resource_profile)
         if policy.is_recording_ignored(
             account=profile.alias,
             recording_id=rid,
@@ -324,6 +375,7 @@ def sync_account(
         "error_count": len(errors),
         "errors": errors,
         "synced_at": profile.last_sync_at,
+        "resource_profile": (resource_profile or "balanced").strip().lower(),
         "vault_dir": str(vault.vault_dir),
     }
 

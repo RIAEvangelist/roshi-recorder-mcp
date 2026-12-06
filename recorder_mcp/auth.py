@@ -22,6 +22,8 @@ from typing import Any
 
 import httpx
 
+from .crypto import decrypt_json_file, encrypt_json_file
+
 RECORDER_ORIGIN = "https://recorder.google.com"
 DEFAULT_API_KEY = "AIzaSyCqafaaFzCP07GzWUSRw0oXErxSlrEX2Ro"
 DEFAULT_FIRST_PARTY_API = "https://pixelrecorder-pa.clients6.google.com"
@@ -350,8 +352,8 @@ class AccountStore:
         acct_dir.mkdir(parents=True, exist_ok=True)
         if not profile.profile_dir:
             profile.profile_dir = str(acct_dir / "browser_profile")
-        if not profile.cookies_file:
-            profile.cookies_file = str(acct_dir / "cookies.json")
+        if not profile.cookies_file or str(profile.cookies_file).endswith("cookies.json"):
+            profile.cookies_file = str(acct_dir / "cookies.enc")
         cleaned_labels = _normalize_labels(
             profile.labels if profile.labels else existing.get("labels", [])
         )
@@ -378,34 +380,65 @@ class AccountStore:
         return profile
 
     def save_cookies(self, profile: AccountProfile, cookies: list[dict[str, Any]]) -> Path:
-        path = Path(profile.cookies_file)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(cookies, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
-        if os.name != "nt":
+        raw_path = Path(profile.cookies_file) if profile.cookies_file else (self.accounts_dir / profile.alias / "cookies.enc")
+        enc_path = raw_path.with_suffix(".enc") if raw_path.suffix == ".json" else raw_path
+        encrypt_json_file(enc_path, cookies, config_dir=self.config_dir)
+        # Remove any legacy plaintext cookies.json once encrypted copy is safely written
+        legacy_json = enc_path.with_suffix(".json")
+        if legacy_json != enc_path and legacy_json.exists():
             try:
-                os.chmod(path, 0o600)
+                legacy_json.unlink()
             except OSError:
                 pass
-        return path
+        if profile.cookies_file != str(enc_path):
+            profile.cookies_file = str(enc_path)
+            raw = self._load_raw()
+            if profile.alias in raw.get("accounts", {}):
+                raw["accounts"][profile.alias]["cookies_file"] = str(enc_path)
+                self._save_raw(raw)
+        return enc_path
 
     def load_cookies_list(self, profile: AccountProfile) -> list[dict[str, Any]]:
-        path = Path(profile.cookies_file)
-        if not path.exists():
-            return []
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except Exception:
-            return []
+        path = Path(profile.cookies_file) if profile.cookies_file else (self.accounts_dir / profile.alias / "cookies.enc")
+        enc_path = path.with_suffix(".enc") if path.suffix == ".json" else path
+        legacy_path = enc_path.with_suffix(".json")
+
+        if enc_path.exists():
+            try:
+                data = decrypt_json_file(enc_path, config_dir=self.config_dir)
+                return data if isinstance(data, list) else []
+            except Exception:
+                return []
+
+        if legacy_path.exists():
+            try:
+                data = json.loads(legacy_path.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    # Auto-migrate legacy plaintext cookies.json -> encrypted cookies.enc
+                    try:
+                        self.save_cookies(profile, data)
+                    except Exception:
+                        pass
+                    return data
+            except Exception:
+                return []
+        return []
 
     def load_cookie_map(self, profile: AccountProfile) -> dict[str, str]:
+        """Return `{name: value}` strictly for SAPISIDHASH header extraction (never for HTTP Cookie jars)."""
         out: dict[str, str] = {}
         for item in self.load_cookies_list(profile):
             if isinstance(item, dict) and item.get("name") and item.get("value") is not None:
-                out[str(item["name"])] = str(item["value"])
+                domain = str(item.get("domain") or "")
+                # Prefer .google.com / recorder.google.com cookies when extracting SAPISID values
+                name = str(item["name"])
+                if name not in out or "google.com" in domain:
+                    out[name] = str(item["value"])
         return out
+
+    def load_httpx_cookies(self, profile: AccountProfile) -> httpx.Cookies:
+        """Return a domain- and path-scoped `httpx.Cookies` jar (never flattens subdomains)."""
+        return build_httpx_cookies(self.load_cookies_list(profile))
 
     def _from_dict(
         self,
@@ -435,13 +468,75 @@ class AccountStore:
         )
 
 
-def fetch_client_config(
-    cookies: dict[str, str],
+def build_httpx_cookies(cookies: list[dict[str, Any]] | dict[str, str] | httpx.Cookies) -> httpx.Cookies:
+    """Build a domain- and path-scoped `httpx.Cookies` jar without flattening subdomains."""
+    if isinstance(cookies, httpx.Cookies):
+        return cookies
+    jar = httpx.Cookies()
+    if isinstance(cookies, dict):
+        for k, v in cookies.items():
+            jar.set(str(k), str(v), domain=".google.com", path="/")
+        return jar
+    for item in cookies:
+        if not isinstance(item, dict) or not item.get("name") or item.get("value") is None:
+            continue
+        domain = str(item.get("domain") or ".google.com")
+        path = str(item.get("path") or "/")
+        jar.set(str(item["name"]), str(item["value"]), domain=domain, path=path)
+    return jar
+
+
+def merge_response_cookies(
+    existing: list[dict[str, Any]],
+    resp: httpx.Response,
+) -> list[dict[str, Any]] | None:
+    """Merge any sliding `Set-Cookie` updates from `resp` into `existing`; returns updated list or None."""
+    if not resp.cookies or not list(resp.cookies.jar):
+        return None
+    indexed: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for c in existing:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        key = (str(c["name"]), str(c.get("domain") or ".google.com"), str(c.get("path") or "/"))
+        indexed[key] = dict(c)
+    changed = False
+    for cookie in resp.cookies.jar:
+        dom = cookie.domain or ".google.com"
+        pth = cookie.path or "/"
+        key = (cookie.name, dom, pth)
+        new_entry = {
+            "name": cookie.name,
+            "value": cookie.value or "",
+            "domain": dom,
+            "path": pth,
+            "secure": bool(cookie.secure),
+        }
+        if cookie.expires:
+            new_entry["expires"] = cookie.expires
+        old = indexed.get(key)
+        if not old or old.get("value") != new_entry["value"]:
+            indexed[key] = new_entry
+            changed = True
+    return list(indexed.values()) if changed else None
+
+
+def probe_recorder_reachability(timeout: float = 6.0) -> bool:
+    """Return True if `https://recorder.google.com` is reachable over the network."""
+    try:
+        with httpx.Client(follow_redirects=False, timeout=timeout) as http:
+            resp = http.head(RECORDER_ORIGIN, headers={"User-Agent": "roshi-recorder-mcp"})
+        return 100 <= resp.status_code < 600
+    except Exception:
+        return False
+
+
+def fetch_client_config_with_cookies(
+    cookies: list[dict[str, Any]] | dict[str, str] | httpx.Cookies,
     *,
     authuser: int = 0,
     timeout: float = 20.0,
-) -> dict[str, Any]:
-    """Call `GET https://recorder.google.com/clientconfig` to validate session & fetch config."""
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
+    """Call `GET https://recorder.google.com/clientconfig` using scoped cookies; returns `(cfg, updated_cookies)`."""
     url = f"{RECORDER_ORIGIN}/clientconfig"
     params = {"authuser": str(authuser)} if authuser else None
     headers = {
@@ -452,11 +547,17 @@ def fetch_client_config(
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         ),
     }
-    with httpx.Client(cookies=cookies, follow_redirects=False, timeout=timeout) as client:
+    jar = build_httpx_cookies(cookies)
+    with httpx.Client(cookies=jar, follow_redirects=False, timeout=timeout) as client:
         resp = client.get(url, params=params, headers=headers)
-    if resp.status_code in (301, 302, 303, 307, 308, 401, 403):
+    if resp.status_code in (301, 302, 303, 307, 308, 401):
         raise PermissionError(
             f"Google Recorder session is not authenticated (HTTP {resp.status_code}). "
+            "Run `connect_account(...)` or `refresh_account_session(...)`."
+        )
+    if resp.status_code == 403:
+        raise PermissionError(
+            "Google Recorder `/clientconfig` rejected session (HTTP 403). "
             "Run `connect_account(...)` or `refresh_account_session(...)`."
         )
     resp.raise_for_status()
@@ -469,6 +570,18 @@ def fetch_client_config(
             "Google Recorder `/clientconfig` did not return an authenticated email. "
             "Please sign in again via `connect_account(...)`."
         )
+    updated = merge_response_cookies(cookies, resp) if isinstance(cookies, list) else None
+    return data, updated
+
+
+def fetch_client_config(
+    cookies: list[dict[str, Any]] | dict[str, str] | httpx.Cookies,
+    *,
+    authuser: int = 0,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    """Call `GET https://recorder.google.com/clientconfig` to validate session & fetch config."""
+    data, _ = fetch_client_config_with_cookies(cookies, authuser=authuser, timeout=timeout)
     return data
 
 
@@ -494,51 +607,72 @@ def browser_login_and_capture(
     acct_dir = store.accounts_dir / slug
     profile_dir = acct_dir / "browser_profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
+    lock_file = acct_dir / ".refresh.lock"
+    # Cross-process per-account lock so heartbeat & agent refresh never collide on the same profile
+    if lock_file.exists():
+        try:
+            age = time.time() - lock_file.stat().st_mtime
+            if age < 90:
+                raise RuntimeError(
+                    f"Another sign-in/refresh is already running for account {slug!r}; wait a moment and retry."
+                )
+        except OSError:
+            pass
+    try:
+        lock_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    except OSError:
+        pass
 
     target_url = f"{RECORDER_ORIGIN}/?authuser={authuser}" if authuser else f"{RECORDER_ORIGIN}/"
     captured_cookies: list[dict[str, Any]] = []
     client_cfg: dict[str, Any] | None = None
 
-    with sync_playwright() as p:
-        launch_kwargs: dict[str, Any] = {
-            "user_data_dir": str(profile_dir),
-            "headless": headless,
-            "args": ["--disable-blink-features=AutomationControlled"],
-        }
-        if channel:
-            launch_kwargs["channel"] = channel
-        try:
-            context = p.chromium.launch_persistent_context(**launch_kwargs)
-        except Exception:
-            launch_kwargs.pop("channel", None)
-            context = p.chromium.launch_persistent_context(**launch_kwargs)
+    try:
+        with sync_playwright() as p:
+            launch_kwargs: dict[str, Any] = {
+                "user_data_dir": str(profile_dir),
+                "headless": headless,
+                "args": ["--disable-blink-features=AutomationControlled"],
+            }
+            if channel:
+                launch_kwargs["channel"] = channel
+            try:
+                context = p.chromium.launch_persistent_context(**launch_kwargs)
+            except Exception:
+                launch_kwargs.pop("channel", None)
+                context = p.chromium.launch_persistent_context(**launch_kwargs)
 
-        try:
-            page = context.pages[0] if context.pages else context.new_page()
-            page.goto(target_url, wait_until="domcontentloaded", timeout=30_000)
+            try:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(target_url, wait_until="domcontentloaded", timeout=30_000)
 
-            deadline = time.time() + max(10, int(timeout_seconds))
-            while time.time() < deadline:
-                cookies = context.cookies(["https://recorder.google.com", "https://google.com"])
-                cmap = {c["name"]: c["value"] for c in cookies if c.get("name")}
-                if any(k in cmap for k in SAPISID_COOKIE_NAMES):
-                    try:
-                        cfg = fetch_client_config(cmap, authuser=authuser, timeout=15.0)
-                        if cfg.get("email"):
-                            captured_cookies = cookies
-                            client_cfg = cfg
-                            break
-                    except Exception:
-                        pass
-                if headless:
-                    # Give the SPA a brief chance to complete silent Google redirects
-                    page.wait_for_timeout(1500)
-                    if time.time() + 15 < deadline:
-                        deadline = min(deadline, time.time() + 12)
-                else:
-                    page.wait_for_timeout(1500)
-        finally:
-            context.close()
+                deadline = time.time() + max(10, int(timeout_seconds))
+                while time.time() < deadline:
+                    cookies = context.cookies(["https://recorder.google.com", "https://google.com"])
+                    cmap = {c["name"]: c["value"] for c in cookies if c.get("name")}
+                    if any(k in cmap for k in SAPISID_COOKIE_NAMES):
+                        try:
+                            cfg = fetch_client_config(cookies, authuser=authuser, timeout=15.0)
+                            if cfg.get("email"):
+                                captured_cookies = cookies
+                                client_cfg = cfg
+                                break
+                        except Exception:
+                            pass
+                    if headless:
+                        # Give the SPA a brief chance to complete silent Google redirects
+                        page.wait_for_timeout(1500)
+                        if time.time() + 15 < deadline:
+                            deadline = min(deadline, time.time() + 12)
+                    else:
+                        page.wait_for_timeout(1500)
+            finally:
+                context.close()
+    finally:
+        try:
+            lock_file.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     if not client_cfg or not captured_cookies:
         mode_note = "headless refresh" if headless else "interactive sign-in"
@@ -557,7 +691,7 @@ def browser_login_and_capture(
         first_party_api_url=str(client_cfg.get("firstPartyApiUrl", DEFAULT_FIRST_PARTY_API)),
         file_download_url=str(client_cfg.get("fileDownloadUrl", DEFAULT_FILE_DOWNLOAD_URL)),
         profile_dir=str(profile_dir),
-        cookies_file=str(store.accounts_dir / slugify_account(final_alias) / "cookies.json"),
+        cookies_file=str(store.accounts_dir / slugify_account(final_alias) / "cookies.enc"),
         last_verified_at=now_iso,
     )
     profile = store.upsert_account(profile, make_default=False)

@@ -21,7 +21,10 @@ from .auth import (
     AccountStore,
     browser_login_and_capture,
     build_authorization_header,
-    fetch_client_config,
+    build_httpx_cookies,
+    fetch_client_config_with_cookies,
+    merge_response_cookies,
+    probe_recorder_reachability,
 )
 from .jspb import (
     EDITING_SERVICE,
@@ -123,21 +126,32 @@ class RecorderClient:
         """Execute a Closure JSPB RPC call against `pixelrecorder-pa.clients6.google.com`."""
         profile = self._resolve_profile(account)
         for attempt in range(2):
-            cookies = self.store.load_cookie_map(profile)
-            if not cookies:
+            cookies_list = self.store.load_cookies_list(profile)
+            cookies_map = self.store.load_cookie_map(profile)
+            if not cookies_list:
                 raise RecorderAPIError(
                     f"No cookies saved for account {profile.alias!r}. Call `connect_account(...)` first.",
                     status_code=401,
                 )
+            jar = build_httpx_cookies(cookies_list)
             url = f"{profile.first_party_api_url.rstrip('/')}/$rpc/{service}/{method}"
-            headers = self._build_rpc_headers(profile, cookies)
+            headers = self._build_rpc_headers(profile, cookies_map)
             body = json.dumps(payload, separators=(",", ":"))
-            with httpx.Client(cookies=cookies, timeout=self.timeout) as http:
+            with httpx.Client(cookies=jar, timeout=self.timeout) as http:
                 resp = http.post(url, headers=headers, content=body.encode("utf-8"))
 
-            if resp.status_code in (401, 403) and attempt == 0:
-                profile = self._try_silent_refresh(profile)
-                continue
+            updated = merge_response_cookies(cookies_list, resp)
+            if updated:
+                try:
+                    self.store.save_cookies(profile, updated)
+                except Exception:
+                    pass
+
+            if resp.status_code == 401 and attempt == 0:
+                if probe_recorder_reachability(timeout=5.0):
+                    profile = self._try_silent_refresh(profile)
+                    continue
+                raise RecorderAPIError("Google Recorder is currently unreachable (offline).", status_code=503)
 
             if resp.status_code >= 400:
                 snippet = resp.text[:240].replace("\n", " ")
@@ -161,8 +175,12 @@ class RecorderClient:
 
     def verify_session(self, account: str | None = None) -> dict[str, Any]:
         profile = self._resolve_profile(account)
-        cookies = self.store.load_cookie_map(profile)
-        cfg = fetch_client_config(cookies, authuser=profile.authuser, timeout=self.timeout)
+        cookies_list = self.store.load_cookies_list(profile)
+        cfg, updated = fetch_client_config_with_cookies(
+            cookies_list, authuser=profile.authuser, timeout=self.timeout
+        )
+        if updated:
+            self.store.save_cookies(profile, updated)
         profile.email = str(cfg.get("email", profile.email))
         profile.api_key = str(cfg.get("apiKey", profile.api_key))
         profile.first_party_api_url = str(cfg.get("firstPartyApiUrl", profile.first_party_api_url))
@@ -428,7 +446,8 @@ class RecorderClient:
         part_path = target.with_suffix(target.suffix + ".part")
 
         for attempt in range(2):
-            cookies = self.store.load_cookie_map(profile)
+            cookies_list = self.store.load_cookies_list(profile)
+            jar = build_httpx_cookies(cookies_list)
             url = self.build_download_url(
                 recording_id,
                 audio_url=audio_url,
@@ -440,11 +459,13 @@ class RecorderClient:
                 "User-Agent": USER_AGENT,
             }
             bytes_written = 0
-            with httpx.Client(cookies=cookies, follow_redirects=True, timeout=120.0) as http:
+            with httpx.Client(cookies=jar, follow_redirects=True, timeout=120.0) as http:
                 with http.stream("GET", url, headers=headers) as resp:
-                    if resp.status_code in (401, 403) and attempt == 0:
-                        profile = self._try_silent_refresh(profile)
-                        continue
+                    if resp.status_code == 401 and attempt == 0:
+                        if probe_recorder_reachability(timeout=5.0):
+                            profile = self._try_silent_refresh(profile)
+                            continue
+                        raise RecorderAPIError("Google Recorder is unreachable (offline).", status_code=503)
                     if resp.status_code >= 400:
                         raise RecorderAPIError(
                             f"Audio download failed for {recording_id} with HTTP {resp.status_code}.",
