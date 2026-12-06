@@ -84,11 +84,19 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
     }
     * { box-sizing: border-box; }
-    * { scrollbar-width: thin; scrollbar-color: rgba(212,168,83,0.34) rgba(8,16,28,0.6); }
-    *::-webkit-scrollbar { width: 8px; height: 8px; }
-    *::-webkit-scrollbar-track { background: rgba(8,16,28,0.6); border-radius: 999px; }
-    *::-webkit-scrollbar-thumb { background: rgba(212,168,83,0.34); border-radius: 999px; }
-    *::-webkit-scrollbar-thumb:hover { background: rgba(212,168,83,0.58); }
+    * { scrollbar-width: auto; scrollbar-color: rgba(212,168,83,0.46) rgba(8,16,28,0.72); }
+    *::-webkit-scrollbar { width: 10px; height: 10px; }
+    *::-webkit-scrollbar-track { background: rgba(8,16,28,0.72); border-radius: 999px; }
+    *::-webkit-scrollbar-thumb { background: rgba(212,168,83,0.44); border-radius: 999px; border: 2px solid rgba(8,16,28,0.72); }
+    *::-webkit-scrollbar-thumb:hover { background: rgba(212,168,83,0.68); }
+    ::selection { background: rgba(56, 189, 248, 0.34); color: #ffffff; }
+    :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+    }
     html, body {
       margin: 0;
       padding: 0;
@@ -211,8 +219,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       gap: 6px;
       text-decoration: none;
     }
-    button:hover, .btn:hover { background: rgba(212, 168, 83, 0.22); border-color: var(--gold); text-decoration: none; }
-    button:active { transform: translateY(1px); }
+    button:hover, .btn:hover { background: rgba(212, 168, 83, 0.22); border-color: var(--gold); text-decoration: none; box-shadow: 0 2px 10px rgba(0,0,0,0.28); }
+    button:active { scale: 0.98; }
     button:disabled { opacity: 0.52; cursor: not-allowed; }
     button.primary { background: linear-gradient(135deg, #d4a853, #b98934); color: #08101c; border-color: #e4be6e; }
     button.primary:hover { filter: brightness(1.07); }
@@ -601,10 +609,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       transition: border-color 0.14s ease, background 0.14s ease;
     }
     .vault-item:hover { border-color: rgba(212,168,83,0.45); background: rgba(15,27,48,0.85); }
+    .vault-item.has-safety { box-shadow: inset 3px 0 0 rgba(248, 113, 113, 0.72); }
     .vault-item.active {
       border-color: var(--gold);
-      background: rgba(212,168,83,0.13);
-      box-shadow: inset 3px 0 0 var(--gold);
+      background: rgba(212,168,83,0.14);
+      box-shadow: inset 3px 0 0 var(--gold), 0 4px 16px rgba(0,0,0,0.28);
     }
     .vi-title {
       font-weight: 650;
@@ -969,24 +978,124 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--muted);
     }
 
-    /* Sticky Audio Player + Highlight-to-Listen Bar */
+    /* Sticky Audio Player + Interactive Speaker-Colored Waveform + Highlight-to-Listen Dock */
     .player-dock {
       position: sticky;
       top: 0;
-      z-index: 10;
-      padding: 12px 18px;
-      background: rgba(10, 19, 34, 0.96);
+      z-index: 15;
+      padding: 11px 18px 10px;
+      background: linear-gradient(180deg, rgba(11, 22, 39, 0.98), rgba(9, 17, 30, 0.96));
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 9px;
-      backdrop-filter: blur(8px);
+      gap: 8px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
     }
     .player-controls {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       flex-wrap: wrap;
+    }
+    .now-speaking-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.13);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      color: #e0f2fe;
+      max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .now-speaking-pill:hover { background: rgba(56, 189, 248, 0.24); border-color: var(--cyan); }
+    .eq-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 11px;
+      flex-shrink: 0;
+    }
+    .eq-bars span {
+      width: 2.5px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--cyan);
+      transition: height 0.18s ease;
+    }
+    .now-speaking-pill.is-playing .eq-bars span {
+      animation: eq-bounce 0.75s ease-in-out infinite alternate;
+    }
+    .now-speaking-pill.is-playing .eq-bars span:nth-child(2) { animation-delay: 0.18s; background: var(--gold); }
+    .now-speaking-pill.is-playing .eq-bars span:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes eq-bounce {
+      0% { height: 3px; }
+      100% { height: 11px; }
+    }
+    .waveform-wrap {
+      position: relative;
+      flex: 1;
+      height: 40px;
+      border-radius: 9px;
+      background: rgba(5, 11, 20, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.20);
+      overflow: hidden;
+      cursor: pointer;
+      user-select: none;
+    }
+    .waveform-wrap:hover { border-color: rgba(212, 168, 83, 0.48); }
+    .waveform-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .waveform-hover-tip {
+      position: absolute;
+      top: 3px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(8, 16, 28, 0.94);
+      border: 1px solid var(--border);
+      color: #f8fafc;
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      pointer-events: none;
+      display: none;
+      white-space: nowrap;
+      transform: translateX(-50%);
+      z-index: 4;
+    }
+    .kbd-legend {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(8, 16, 28, 0.78);
+      border: 1px solid var(--border-soft);
+      font-size: 0.73rem;
+      color: var(--muted);
+    }
+    .kbd-legend.open { display: flex; }
+    .kbd-key {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 0.70rem;
+      font-weight: 700;
+      color: var(--gold);
+      background: rgba(212, 168, 83, 0.14);
+      border: 1px solid rgba(212, 168, 83, 0.36);
+      margin-right: 3px;
     }
     .player-scrub-row {
       display: flex;
@@ -998,14 +1107,73 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       font-family: var(--mono);
       font-size: 0.78rem;
       color: var(--cyan);
-      min-width: 56px;
+      min-width: 54px;
     }
     .player-time.right { text-align: right; color: var(--muted); }
     input[type="range"].scrubber {
-      flex: 1;
-      accent-color: var(--gold);
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      margin: 0;
       cursor: pointer;
-      height: 6px;
+      z-index: 2;
+    }
+    /* In-Transcript Speaker Chips & Quick Filter Bar */
+    .tx-filter-bar {
+      padding: 8px 18px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: rgba(8, 16, 28, 0.28);
+    }
+    .tx-speaker-chips {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex: 1;
+      min-width: 220px;
+    }
+    .sp-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border-soft);
+      background: rgba(8, 16, 28, 0.74);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .sp-filter-chip:hover { color: var(--text); border-color: rgba(212, 168, 83, 0.45); }
+    .sp-filter-chip.active {
+      background: rgba(212, 168, 83, 0.18);
+      border-color: var(--gold);
+      color: #fde68a;
+    }
+    .sp-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .tx-search-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tx-search-box input {
+      width: 195px;
+      padding: 5px 10px;
+      font-size: 0.79rem;
+    }
+    mark.tx-hit {
+      background: rgba(212, 168, 83, 0.34);
+      color: #fef3c7;
+      border-radius: 3px;
+      padding: 0 2px;
     }
     .highlight-bar {
       display: none;
@@ -1093,17 +1261,37 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       user-select: text;
     }
     .turn-card {
+      position: relative;
       padding: 11px 14px;
       border-radius: 11px;
       border: 1px solid var(--border-soft);
       background: rgba(8,16,28,0.58);
       margin-bottom: 9px;
-      transition: border-color 0.14s ease, background 0.14s ease;
+      overflow: hidden;
+      transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+    }
+    .turn-card.deferred-render {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 94px;
     }
     .turn-card.playing {
-      border-color: var(--cyan);
-      background: rgba(56,189,248,0.11);
-      box-shadow: inset 3px 0 0 var(--cyan);
+      border-color: rgba(56, 189, 248, 0.72);
+      background: linear-gradient(90deg, rgba(56,189,248,0.16), rgba(212,168,83,0.08));
+      box-shadow: inset 3.5px 0 0 var(--cyan), 0 0 0 1px rgba(56,189,248,0.22), 0 8px 24px rgba(0,0,0,0.28);
+    }
+    .turn-card.playing::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 2.5px;
+      width: var(--turn-progress, 0%);
+      background: linear-gradient(90deg, var(--cyan), var(--gold));
+      pointer-events: none;
+    }
+    .court-page.deferred-render {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 640px;
     }
     .turn-head {
       display: flex;
@@ -1196,7 +1384,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       line-height: 1.58;
     }
     .court-line:hover { background: rgba(56,189,248,0.07); }
-    .court-line.playing { background: rgba(56,189,248,0.16); }
+    .court-line.playing {
+      background: linear-gradient(90deg, rgba(56,189,248,0.22), rgba(212,168,83,0.10));
+      box-shadow: inset 3px 0 0 var(--cyan);
+    }
     .court-inline-editor {
       margin: 6px 6px 10px 42px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
@@ -1605,29 +1796,47 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
             </div>
 
-            <!-- Sticky Audio Player + Highlight-to-Listen Dock -->
+            <!-- Sticky Audio Player + Interactive Speaker-Colored Waveform + Highlight-to-Listen Dock -->
             <div class="player-dock">
               <audio id="studio-audio" preload="none" style="display:none;"></audio>
               <div class="player-controls">
-                <button type="button" id="play-pause-btn" class="primary sm" onclick="togglePlayPause()">▶ Play</button>
-                <button type="button" class="ghost sm" onclick="seekRelative(-5)" title="Rewind 5 seconds">↺ -5s</button>
-                <button type="button" class="ghost sm" onclick="seekRelative(10)" title="Forward 10 seconds">↻ +10s</button>
-                <select id="speed-select" aria-label="Playback speed" onchange="setPlaybackSpeed(this.value)" style="padding:5px 8px; font-size:0.78rem;">
+                <button type="button" id="play-pause-btn" class="primary sm" onclick="togglePlayPause()" title="Play / Pause (Space)">▶ Play</button>
+                <button type="button" class="ghost xs" onclick="jumpTurnDelta(-1)" title="Previous speaker turn (J)">⏮</button>
+                <button type="button" class="ghost xs" onclick="seekRelative(-5)" title="Rewind 5 seconds (←)">↺ -5s</button>
+                <button type="button" class="ghost xs" onclick="seekRelative(10)" title="Forward 10 seconds (→)">↻ +10s</button>
+                <button type="button" class="ghost xs" onclick="jumpTurnDelta(1)" title="Next speaker turn (K)">⏭</button>
+                <select id="speed-select" aria-label="Playback speed" onchange="setPlaybackSpeed(this.value)" style="padding:4px 7px; font-size:0.76rem;">
                   <option value="0.75">0.75×</option>
                   <option value="1" selected>1.0×</option>
                   <option value="1.25">1.25×</option>
                   <option value="1.5">1.5×</option>
                   <option value="2">2.0×</option>
                 </select>
-                <label class="row" style="gap:5px; font-size:0.78rem; color:var(--muted); cursor:pointer; margin-left:4px;">
-                  <input type="checkbox" id="follow-turn-cb" checked style="accent-color:var(--cyan);"> Follow active turn
+                <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer; margin-left:2px;">
+                  <input type="checkbox" id="follow-turn-cb" checked style="accent-color:var(--cyan);"> Follow
                 </label>
-                <span class="highlight-hint" style="margin-left:auto;">Tip: Highlight any transcript text to listen to that exact part</span>
+                <button type="button" id="now-speaking-pill" class="now-speaking-pill" style="display:none;" onclick="scrollToActiveTurn(true)" title="Click to center the currently playing turn">
+                  <span class="eq-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+                  <span id="now-speaking-text">—</span>
+                </button>
+                <button type="button" id="kbd-legend-btn" class="ghost xs" style="margin-left:auto;" onclick="toggleKbdLegend()" title="Keyboard shortcuts">⌨ Keys</button>
               </div>
               <div class="player-scrub-row">
                 <span id="player-cur-time" class="player-time">00:00</span>
-                <input id="player-scrubber" class="scrubber" type="range" min="0" max="100" step="0.05" value="0" oninput="onScrubInput(this.value)">
+                <div id="waveform-wrap" class="waveform-wrap" title="Click or drag anywhere on the speaker-colored timeline to jump; red/amber pins mark safety/forensics moments">
+                  <canvas id="player-timeline-canvas" class="waveform-canvas"></canvas>
+                  <span id="waveform-hover-tip" class="waveform-hover-tip">00:00</span>
+                  <input id="player-scrubber" class="scrubber" type="range" aria-label="Audio playback timeline" min="0" max="100" step="0.05" value="0" oninput="onScrubInput(this.value)">
+                </div>
                 <span id="player-dur-time" class="player-time right">00:00</span>
+              </div>
+              <div id="kbd-legend" class="kbd-legend">
+                <span><span class="kbd-key">Space</span>Play / Pause</span>
+                <span><span class="kbd-key">←</span><span class="kbd-key">→</span>±5s</span>
+                <span><span class="kbd-key">J</span><span class="kbd-key">K</span>Prev / Next Turn</span>
+                <span><span class="kbd-key">[</span><span class="kbd-key">]</span>Speed</span>
+                <span><span class="kbd-key">/</span>Filter Transcript</span>
+                <span class="muted" style="margin-left:auto; font-size:0.72rem;">Tip: Highlight any transcript text to listen or save an MP3 clip</span>
               </div>
 
               <!-- Dynamic Highlight-to-Listen Selection Bar -->
@@ -1686,6 +1895,15 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <button type="button" class="primary xs" onclick="reanalyzeStudioSpeakers('fast')">✦ Re-Analyze Speakers (Fast)</button>
                 <button type="button" id="btn-gpu-rediarize-roster" class="cyan xs" onclick="reanalyzeStudioSpeakers('gpu_rediarize')">⟳ Re-Diarize with Roster (GPU)</button>
                 <button type="button" class="ghost xs" onclick="hideSpeakerReanalyzeBar()">✕</button>
+              </div>
+            </div>
+
+            <!-- In-Transcript Speaker Chips + Quick Filter Bar -->
+            <div id="tx-filter-bar" class="tx-filter-bar" style="display:none;">
+              <div id="tx-speaker-chips" class="tx-speaker-chips" role="group" aria-label="Filter turns by speaker"></div>
+              <div class="tx-search-box">
+                <input id="tx-local-filter" type="search" placeholder="Filter turns… (press /)" aria-label="Filter transcript turns" oninput="onTranscriptLocalFilter(this.value)">
+                <span id="tx-filter-match-count" class="muted" style="font-size:0.74rem; white-space:nowrap;"></span>
               </div>
             </div>
 
@@ -2058,11 +2276,18 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     let activeTranscriptionId = null;
     let transcribePollTimer = null;
     let batchAnalyzePollTimer = null;
-    let gistCollapsed = false;
+    let gistCollapsed = (() => { try { return localStorage.getItem('roshi_recorder_gist_collapsed') === '1'; } catch { return false; } })();
     let showStudioAddTagForm = false;
     let transcriptViewMode = 'diarization'; // 'diarization' | 'court'
     let editingTurnIndex = null;
     let searchDebounceTimer = null;
+    let txSpeakerFilter = '';
+    let txLocalFilterQuery = '';
+    let lastActiveTurnIdx = -1;
+    let rafFollowId = null;
+    let waveformBins = [];
+    let waveformDuration = 0;
+    let waveformFlags = [];
 
     // Highlight-to-Listen state
     let selectionWindow = null; // { startSec, endSec, text }
@@ -2501,7 +2726,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       recordings.forEach((rec) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'vault-item' + (rec.recording_id === selectedRecordingId ? ' active' : '');
+        btn.className = 'vault-item'
+          + (rec.recording_id === selectedRecordingId ? ' active' : '')
+          + (rec.has_safety_flags ? ' has-safety' : '');
         btn.onclick = () => selectRecording(rec.recording_id);
 
         const topRow = document.createElement('div');
@@ -2548,12 +2775,19 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const badges = document.createElement('div');
         badges.className = 'vi-badges';
         const ctags = Array.isArray(rec.content_tags) ? rec.content_tags : [];
-        ctags.slice(0, 6).forEach((tg) => {
+        ctags.slice(0, 4).forEach((tg) => {
           const t = document.createElement('span');
           t.className = 'mini-tag ' + tagCssClass(tg);
           t.textContent = tg.label;
           badges.appendChild(t);
         });
+        if (ctags.length > 4) {
+          const more = document.createElement('span');
+          more.className = 'mini-tag';
+          more.textContent = '+' + (ctags.length - 4);
+          more.title = ctags.slice(4).map((x) => x.label).join(', ');
+          badges.appendChild(more);
+        }
         if (rec.account_connected) {
           const t = document.createElement('span');
           t.className = 'mini-tag live';
@@ -2589,6 +2823,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const sc = document.getElementById('studio-active');
         if (sc) sc.scrollTop = 0;
         editingTurnIndex = null;
+        txSpeakerFilter = '';
+        txLocalFilterQuery = '';
+        lastActiveTurnIdx = -1;
+        const lf = document.getElementById('tx-local-filter');
+        if (lf) lf.value = '';
         showStudioAddTagForm = false;
         hideSpeakerReanalyzeBar();
         clearHighlightSelection();
@@ -2799,6 +3038,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function toggleGistCard() {
       gistCollapsed = !gistCollapsed;
+      try { localStorage.setItem('roshi_recorder_gist_collapsed', gistCollapsed ? '1' : '0'); } catch {}
       const body = document.getElementById('gist-body');
       const btn = document.getElementById('gist-toggle-btn');
       if (body) body.classList.toggle('collapsed', gistCollapsed);
@@ -3049,7 +3289,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       // Export links
       renderExportsRow(studio.exports || []);
 
-      // Populate Rename Speaker dropdown
+      // Populate Rename Speaker dropdown & interactive Speaker Filter Chips
       const spSel = document.getElementById('rs-from');
       spSel.innerHTML = '';
       const spList = Array.isArray(studio.speakers) && studio.speakers.length ? studio.speakers : ['Speaker 1'];
@@ -3060,7 +3300,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         spSel.appendChild(opt);
       });
 
+      buildWaveformModel(studio);
+      drawWaveformTimeline();
+      renderSpeakerFilterChips(studio);
       renderTranscriptBody();
+      updateNowSpeakingPill(lastActiveTurnIdx);
     }
 
     function renderExportsRow(exportsList) {
@@ -3199,23 +3443,123 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    const SPEAKER_HEX = ['#d4a853', '#38bdf8', '#34d399', '#c084fc', '#fbbf24'];
+    function speakerHexColor(name, speakers) {
+      const idx = Math.max(0, (speakers || []).indexOf(name));
+      return SPEAKER_HEX[idx % SPEAKER_HEX.length];
+    }
+
     function speakerColorClass(name, speakers) {
       const idx = Math.max(0, (speakers || []).indexOf(name));
       return idx === 0 ? '' : ' sp-' + ((idx % 4) + 1);
     }
 
+    function renderSpeakerFilterChips(studio) {
+      const bar = document.getElementById('tx-filter-bar');
+      const wrap = document.getElementById('tx-speaker-chips');
+      if (!bar || !wrap) return;
+      const turns = Array.isArray(studio && studio.turns) ? studio.turns : [];
+      if (!turns.length) {
+        bar.style.display = 'none';
+        return;
+      }
+      bar.style.display = 'flex';
+      const speakers = studio.speakers || [];
+      const counts = {};
+      turns.forEach((t) => {
+        const s = t.speaker || 'Speaker 1';
+        counts[s] = (counts[s] || 0) + 1;
+      });
+      wrap.innerHTML = '';
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'sp-filter-chip' + (!txSpeakerFilter ? ' active' : '');
+      allBtn.textContent = 'All (' + turns.length + ')';
+      allBtn.onclick = () => setSpeakerFilter('');
+      wrap.appendChild(allBtn);
+
+      speakers.forEach((sp) => {
+        const c = counts[sp] || 0;
+        if (!c) return;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sp-filter-chip' + (txSpeakerFilter === sp ? ' active' : '');
+        const dot = document.createElement('span');
+        dot.className = 'sp-dot';
+        dot.style.background = speakerHexColor(sp, speakers);
+        b.appendChild(dot);
+        const lbl = document.createElement('span');
+        lbl.textContent = sp + ' (' + c + ')';
+        b.appendChild(lbl);
+        b.onclick = () => setSpeakerFilter(txSpeakerFilter === sp ? '' : sp);
+        wrap.appendChild(b);
+      });
+    }
+
+    function setSpeakerFilter(sp) {
+      txSpeakerFilter = sp || '';
+      if (currentStudio) renderSpeakerFilterChips(currentStudio);
+      renderTranscriptBody();
+    }
+
+    function onTranscriptLocalFilter(val) {
+      txLocalFilterQuery = String(val || '').trim();
+      renderTranscriptBody();
+    }
+
+    function renderHighlightedTextHtml(text, query) {
+      const raw = String(text || '');
+      if (!query) return escapeHtml(raw);
+      const qLow = query.toLowerCase();
+      const rawLow = raw.toLowerCase();
+      let out = '';
+      let pos = 0;
+      let idx = rawLow.indexOf(qLow, pos);
+      while (idx !== -1) {
+        out += escapeHtml(raw.slice(pos, idx)) + '<mark class="tx-hit">' + escapeHtml(raw.slice(idx, idx + query.length)) + '</mark>';
+        pos = idx + query.length;
+        idx = rawLow.indexOf(qLow, pos);
+      }
+      out += escapeHtml(raw.slice(pos));
+      return out;
+    }
+
     function renderTranscriptBody() {
       const body = document.getElementById('transcript-body');
+      const countEl = document.getElementById('tx-filter-match-count');
       if (!currentStudio) return;
       const turns = Array.isArray(currentStudio.turns) ? currentStudio.turns : [];
       if (!turns.length) {
         body.innerHTML = '<div class="muted" style="padding:24px; text-align:center;">No transcript turns stored for this recording yet.</div>';
+        if (countEl) countEl.textContent = '';
+        return;
+      }
+      const qLow = txLocalFilterQuery.toLowerCase();
+      const matchedSet = new Set();
+      turns.forEach((t, i) => {
+        const spOk = !txSpeakerFilter || String(t.speaker || 'Speaker 1') === txSpeakerFilter;
+        const txtOk = !qLow || String(t.text || '').toLowerCase().includes(qLow) || String(t.speaker || '').toLowerCase().includes(qLow);
+        if (spOk && txtOk) matchedSet.add(i);
+      });
+      if (countEl) {
+        if (txSpeakerFilter || qLow) {
+          countEl.textContent = matchedSet.size + ' / ' + turns.length + ' turns';
+        } else {
+          countEl.textContent = turns.length + ' turns';
+        }
+      }
+      if (!matchedSet.size) {
+        body.innerHTML = '<div class="muted" style="padding:28px; text-align:center;">No turns match your speaker/text filter. <button type="button" class="ghost xs" style="margin-left:8px;" onclick="setSpeakerFilter(\'\'); document.getElementById(\'tx-local-filter\').value=\'\'; onTranscriptLocalFilter(\'\');">Clear Filter</button></div>';
         return;
       }
       if (transcriptViewMode === 'court') {
-        renderCourtTranscriptView(body, currentStudio);
+        renderCourtTranscriptView(body, currentStudio, matchedSet);
       } else {
-        renderDiarizationView(body, currentStudio);
+        renderDiarizationView(body, currentStudio, matchedSet);
+      }
+      if (lastActiveTurnIdx >= 0) {
+        highlightActiveTurn((audioEl.currentTime || 0) * 1000, true);
       }
     }
 
@@ -3279,12 +3623,15 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       return ed;
     }
 
-    function renderDiarizationView(body, studio) {
+    function renderDiarizationView(body, studio, matchedSet) {
       body.innerHTML = '';
       const speakers = studio.speakers || [];
+      let renderedCount = 0;
       studio.turns.forEach((t, idx) => {
+        if (matchedSet && !matchedSet.has(idx)) return;
         const card = document.createElement('div');
-        card.className = 'turn-card';
+        card.className = 'turn-card' + (renderedCount >= 18 ? ' deferred-render' : '');
+        renderedCount++;
         card.dataset.turnIdx = String(idx);
         card.dataset.startMs = String(t.start_ms || 0);
         card.dataset.endMs = String(t.end_ms || t.start_ms || 0);
@@ -3341,7 +3688,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           textDiv.dataset.turnIdx = String(idx);
           textDiv.dataset.startMs = String(t.start_ms || 0);
           textDiv.dataset.endMs = String(t.end_ms || t.start_ms || 0);
-          textDiv.textContent = t.text || '';
+          if (txLocalFilterQuery) {
+            textDiv.innerHTML = renderHighlightedTextHtml(t.text || '', txLocalFilterQuery);
+          } else {
+            textDiv.textContent = t.text || '';
+          }
           card.appendChild(textDiv);
         }
 
@@ -3349,7 +3700,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       });
     }
 
-    function renderCourtTranscriptView(body, studio) {
+    function renderCourtTranscriptView(body, studio, matchedSet) {
       body.innerHTML = '';
       const banner = document.createElement('div');
       banner.className = 'court-banner';
@@ -3363,10 +3714,16 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const recTitle = (studio.recording && studio.recording.title) || 'RECORDING';
       const turns = studio.turns || [];
       let renderedInlineEditorForTurn = false;
+      const isFiltering = !!(txSpeakerFilter || txLocalFilterQuery);
 
-      pages.forEach((pg) => {
+      pages.forEach((pg, pgIdx) => {
+        const pgLines = pg.lines || [];
+        if (isFiltering && matchedSet) {
+          const hasMatch = pgLines.some((ln) => ln.turn_index !== null && ln.turn_index !== undefined && matchedSet.has(ln.turn_index));
+          if (!hasMatch) return;
+        }
         const sheet = document.createElement('div');
-        sheet.className = 'court-page';
+        sheet.className = 'court-page' + (pgIdx >= 2 ? ' deferred-render' : '');
 
         const head = document.createElement('div');
         head.className = 'court-page-head';
@@ -3376,8 +3733,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const linesWrap = document.createElement('div');
         linesWrap.className = 'court-lines';
 
-        (pg.lines || []).forEach((ln) => {
+        pgLines.forEach((ln) => {
           const tIdx = ln.turn_index;
+          if (isFiltering && matchedSet && tIdx !== null && tIdx !== undefined && !matchedSet.has(tIdx)) {
+            return;
+          }
           const turn = (tIdx !== null && tIdx !== undefined) ? turns[tIdx] : null;
           const isEditingThisTurn = (turn !== null && editingTurnIndex === tIdx);
 
@@ -3461,10 +3821,190 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     // =========================================================================
-    // Audio Playback, Active Turn Tracking & Highlight-to-Listen
+    // Audio Playback, Speaker-Colored Waveform Timeline, 60fps Follow-Along & Shortcuts
     // =========================================================================
     const audioEl = document.getElementById('studio-audio');
     const scrubberEl = document.getElementById('player-scrubber');
+
+    function buildWaveformModel(studio) {
+      const binsCount = 150;
+      const rec = (studio && studio.recording) || {};
+      const turns = Array.isArray(studio && studio.turns) ? studio.turns : [];
+      const speakers = (studio && studio.speakers) || [];
+      let durSec = Number(rec.duration_seconds || 0);
+      if (turns.length) {
+        const lastEnd = Number(turns[turns.length - 1].end_ms || turns[turns.length - 1].start_ms || 0) / 1000;
+        if (lastEnd > durSec) durSec = lastEnd;
+      }
+      waveformDuration = Math.max(1, durSec || 1);
+      const bins = Array.from({ length: binsCount }, () => ({ amp: 0.10, color: '#475569', speaker: '' }));
+      const binDur = waveformDuration / binsCount;
+
+      turns.forEach((t) => {
+        const s = Math.max(0, Number(t.start_ms || 0) / 1000);
+        const e = Math.max(s + 0.35, Number(t.end_ms || t.start_ms || 0) / 1000);
+        const words = Math.max(1, String(t.text || '').trim().split(/\s+/).filter(Boolean).length);
+        const density = Math.min(1.0, Math.max(0.28, (words / Math.max(0.8, e - s)) / 3.4));
+        const col = speakerHexColor(t.speaker || 'Speaker 1', speakers);
+        const b0 = Math.max(0, Math.min(binsCount - 1, Math.floor(s / binDur)));
+        const b1 = Math.max(b0, Math.min(binsCount - 1, Math.floor(e / binDur)));
+        for (let b = b0; b <= b1; b++) {
+          const wave = 0.78 + 0.22 * Math.abs(Math.sin(b * 1.7 + words));
+          const val = Math.min(1.0, density * wave);
+          if (val >= bins[b].amp) {
+            bins[b].amp = val;
+            bins[b].color = col;
+            bins[b].speaker = t.speaker || 'Speaker 1';
+          }
+        }
+      });
+      waveformBins = bins;
+
+      // Collect safety/forensics flag markers along the timeline
+      const flags = [];
+      const nf = (studio && studio.analysis && Array.isArray(studio.analysis.noteworthy_flags)) ? studio.analysis.noteworthy_flags : [];
+      nf.forEach((fl) => {
+        (fl.evidence || []).forEach((ev) => {
+          const sec = Math.max(0, Number(ev.start_ms || 0) / 1000);
+          flags.push({
+            sec,
+            label: fl.label || 'Noteworthy',
+            high: fl.severity === 'high',
+          });
+        });
+      });
+      waveformFlags = flags;
+    }
+
+    function drawWaveformTimeline() {
+      const canvas = document.getElementById('player-timeline-canvas');
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.round(rect.width * dpr);
+      const ch = Math.round(rect.height * dpr);
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const w = rect.width;
+      const h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const dur = (Number.isFinite(audioEl.duration) && audioEl.duration > 0) ? audioEl.duration : Math.max(1, waveformDuration);
+      const cur = Math.max(0, Math.min(dur, audioEl.currentTime || 0));
+      const playRatio = dur > 0 ? (cur / dur) : 0;
+
+      // Highlighted text selection window overlay
+      if (selectionWindow && dur > 0) {
+        const x0 = Math.max(0, (selectionWindow.startSec / dur) * w);
+        const x1 = Math.min(w, (selectionWindow.endSec / dur) * w);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.fillRect(x0, 0, Math.max(3, x1 - x0), h);
+      }
+
+      // Draw speaker-colored waveform bars
+      const n = waveformBins.length || 1;
+      const step = w / n;
+      const barW = Math.max(1.5, step - 1.5);
+      const midY = h * 0.54;
+      for (let i = 0; i < n; i++) {
+        const bin = waveformBins[i] || { amp: 0.1, color: '#475569' };
+        const x = i * step + 0.5;
+        const barRatio = (i + 0.5) / n;
+        const barH = Math.max(3, bin.amp * (h * 0.68));
+        ctx.globalAlpha = barRatio <= playRatio ? 0.96 : 0.38;
+        ctx.fillStyle = bin.color;
+        ctx.fillRect(x, midY - barH / 2, barW, barH);
+      }
+      ctx.globalAlpha = 1.0;
+
+      // Safety / Forensics flag markers along top edge
+      waveformFlags.forEach((fl) => {
+        const fx = Math.max(3, Math.min(w - 3, (fl.sec / dur) * w));
+        ctx.fillStyle = fl.high ? '#f87171' : '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(fx, 5, 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Glowing gold playhead beam
+      const px = Math.max(1, Math.min(w - 1, playRatio * w));
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(px - 1, 0, 2, h);
+      ctx.restore();
+    }
+
+    function updateNowSpeakingPill(activeIdx) {
+      const pill = document.getElementById('now-speaking-pill');
+      const txt = document.getElementById('now-speaking-text');
+      if (!pill || !txt) return;
+      const turns = (currentStudio && Array.isArray(currentStudio.turns)) ? currentStudio.turns : [];
+      if (activeIdx >= 0 && turns[activeIdx]) {
+        const sp = turns[activeIdx].speaker || 'Speaker 1';
+        txt.textContent = sp + ' · Turn ' + (activeIdx + 1) + ' / ' + turns.length;
+        pill.style.display = 'inline-flex';
+        pill.classList.toggle('is-playing', !audioEl.paused);
+      } else {
+        pill.style.display = 'none';
+        pill.classList.remove('is-playing');
+      }
+    }
+
+    function scrollToActiveTurn(forceCenter) {
+      const body = document.getElementById('transcript-body');
+      if (!body || lastActiveTurnIdx < 0) return;
+      const el = body.querySelector('.turn-card[data-turn-idx="' + lastActiveTurnIdx + '"], .court-line[data-turn-idx="' + lastActiveTurnIdx + '"]');
+      if (!el) return;
+      const scrollParent = document.getElementById('studio-active') || body;
+      const rect = el.getBoundingClientRect();
+      const bRect = scrollParent.getBoundingClientRect();
+      if (forceCenter || rect.top < bRect.top + 110 || rect.bottom > bRect.bottom - 70) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function jumpTurnDelta(delta) {
+      const turns = (currentStudio && Array.isArray(currentStudio.turns)) ? currentStudio.turns : [];
+      if (!turns.length || !audioEl.src) return;
+      let curIdx = lastActiveTurnIdx;
+      if (curIdx < 0) {
+        const curMs = (audioEl.currentTime || 0) * 1000;
+        curIdx = turns.findIndex((t) => Number(t.end_ms || t.start_ms || 0) >= curMs);
+        if (curIdx < 0) curIdx = 0;
+      }
+      const nextIdx = Math.max(0, Math.min(turns.length - 1, curIdx + delta));
+      playFromSeconds((Number(turns[nextIdx].start_ms || 0)) / 1000);
+      lastActiveTurnIdx = nextIdx;
+      scrollToActiveTurn(true);
+    }
+
+    function toggleKbdLegend() {
+      const el = document.getElementById('kbd-legend');
+      if (el) el.classList.toggle('open');
+    }
+
+    function startFollowLoop() {
+      if (rafFollowId) return;
+      const tick = () => {
+        if (audioEl.paused) {
+          rafFollowId = null;
+          return;
+        }
+        const cur = audioEl.currentTime || 0;
+        document.getElementById('player-cur-time').textContent = fmtTime(cur);
+        scrubberEl.value = String(cur);
+        drawWaveformTimeline();
+        highlightActiveTurn(cur * 1000, false);
+        rafFollowId = requestAnimationFrame(tick);
+      };
+      rafFollowId = requestAnimationFrame(tick);
+    }
 
     function togglePlayPause() {
       if (!audioEl.src) return;
@@ -3482,14 +4022,23 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       segmentLoopStart = null;
       const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : Number(scrubberEl.max || 0);
       audioEl.currentTime = Math.max(0, Math.min(dur || 0, (audioEl.currentTime || 0) + delta));
+      drawWaveformTimeline();
+      highlightActiveTurn((audioEl.currentTime || 0) * 1000, false);
     }
     function setPlaybackSpeed(val) {
-      audioEl.playbackRate = Number(val) || 1.0;
+      const spd = Number(val) || 1.0;
+      audioEl.playbackRate = spd;
+      const sel = document.getElementById('speed-select');
+      if (sel) sel.value = String(spd);
     }
     function onScrubInput(val) {
       segmentStopAt = null;
       segmentLoopStart = null;
-      if (audioEl.src) audioEl.currentTime = Number(val) || 0;
+      if (audioEl.src) {
+        audioEl.currentTime = Number(val) || 0;
+        drawWaveformTimeline();
+        highlightActiveTurn((audioEl.currentTime || 0) * 1000, true);
+      }
     }
     function playFromSeconds(sec) {
       if (!audioEl.src) return;
@@ -3497,18 +4046,87 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       segmentLoopStart = null;
       audioEl.currentTime = Math.max(0, Number(sec) || 0);
       audioEl.play().catch(() => {});
+      drawWaveformTimeline();
     }
+
+    // Hover tooltip on the speaker-colored waveform timeline
+    const wfWrap = document.getElementById('waveform-wrap');
+    const wfTip = document.getElementById('waveform-hover-tip');
+    if (wfWrap && wfTip) {
+      wfWrap.addEventListener('mousemove', (ev) => {
+        const r = wfWrap.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+        const dur = (Number.isFinite(audioEl.duration) && audioEl.duration > 0) ? audioEl.duration : Math.max(1, waveformDuration);
+        const sec = ratio * dur;
+        const binIdx = Math.min(waveformBins.length - 1, Math.floor(ratio * waveformBins.length));
+        const bin = waveformBins[binIdx];
+        const nearFlag = waveformFlags.find((f) => Math.abs(f.sec - sec) <= Math.max(2, dur * 0.012));
+        let tip = fmtTime(sec);
+        if (nearFlag) tip += ' · ' + (nearFlag.high ? '⚠ ' : '★ ') + nearFlag.label;
+        else if (bin && bin.speaker) tip += ' · ' + bin.speaker;
+        wfTip.textContent = tip;
+        wfTip.style.left = Math.max(44, Math.min(r.width - 44, ev.clientX - r.left)) + 'px';
+        wfTip.style.display = 'block';
+      });
+      wfWrap.addEventListener('mouseleave', () => {
+        wfTip.style.display = 'none';
+      });
+    }
+    window.addEventListener('resize', () => drawWaveformTimeline());
+
+    // Keyboard shortcuts for Studio playback & navigation (ignored while typing)
+    document.addEventListener('keydown', (ev) => {
+      const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (ev.target && ev.target.isContentEditable)) return;
+      if (document.getElementById('panel-vault')?.hidden) return;
+      if (document.getElementById('connect-account-modal')?.classList.contains('open')) return;
+      if (!currentStudio) return;
+      if (ev.code === 'Space') {
+        ev.preventDefault();
+        togglePlayPause();
+      } else if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        seekRelative(-5);
+      } else if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        seekRelative(5);
+      } else if (ev.key === 'j' || ev.key === 'J') {
+        ev.preventDefault();
+        jumpTurnDelta(-1);
+      } else if (ev.key === 'k' || ev.key === 'K') {
+        ev.preventDefault();
+        jumpTurnDelta(1);
+      } else if (ev.key === '[') {
+        const speeds = [0.75, 1, 1.25, 1.5, 2];
+        const idx = speeds.indexOf(Number(audioEl.playbackRate) || 1);
+        if (idx > 0) setPlaybackSpeed(speeds[idx - 1]);
+      } else if (ev.key === ']') {
+        const speeds = [0.75, 1, 1.25, 1.5, 2];
+        const idx = speeds.indexOf(Number(audioEl.playbackRate) || 1);
+        if (idx >= 0 && idx < speeds.length - 1) setPlaybackSpeed(speeds[idx + 1]);
+      } else if (ev.key === '/') {
+        const lf = document.getElementById('tx-local-filter');
+        if (lf) { ev.preventDefault(); lf.focus(); }
+      }
+    });
 
     audioEl.addEventListener('play', () => {
       document.getElementById('play-pause-btn').textContent = '⏸ Pause';
+      updateNowSpeakingPill(lastActiveTurnIdx);
+      startFollowLoop();
     });
     audioEl.addEventListener('pause', () => {
       document.getElementById('play-pause-btn').textContent = '▶ Play';
+      updateNowSpeakingPill(lastActiveTurnIdx);
+      if (rafFollowId) { cancelAnimationFrame(rafFollowId); rafFollowId = null; }
+      drawWaveformTimeline();
     });
     audioEl.addEventListener('loadedmetadata', () => {
       if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         scrubberEl.max = String(audioEl.duration);
+        waveformDuration = audioEl.duration;
         document.getElementById('player-dur-time').textContent = fmtTime(audioEl.duration);
+        drawWaveformTimeline();
       }
     });
     audioEl.addEventListener('timeupdate', () => {
@@ -3525,10 +4143,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           segmentStopAt = null;
         }
       }
-      highlightActiveTurn(cur * 1000);
+      drawWaveformTimeline();
+      highlightActiveTurn(cur * 1000, false);
     });
 
-    function highlightActiveTurn(curMs) {
+    function highlightActiveTurn(curMs, skipScroll) {
       if (!currentStudio || !Array.isArray(currentStudio.turns)) return;
       const turns = currentStudio.turns;
       let activeIdx = -1;
@@ -3540,22 +4159,31 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           break;
         }
       }
+      const turnChanged = activeIdx !== lastActiveTurnIdx;
+      lastActiveTurnIdx = activeIdx;
+      updateNowSpeakingPill(activeIdx);
+
       const body = document.getElementById('transcript-body');
       if (!body) return;
       const prev = body.querySelectorAll('.playing');
       prev.forEach((el) => {
-        if (Number(el.dataset.turnIdx) !== activeIdx) el.classList.remove('playing');
+        if (Number(el.dataset.turnIdx) !== activeIdx) {
+          el.classList.remove('playing');
+          el.style.removeProperty('--turn-progress');
+        }
       });
       if (activeIdx >= 0) {
+        const t = turns[activeIdx];
+        const s = Number(t.start_ms || 0);
+        const e = Math.max(s + 250, Number(t.end_ms || s + 250));
+        const pct = Math.max(0, Math.min(100, ((curMs - s) / (e - s)) * 100));
         const els = body.querySelectorAll('.turn-card[data-turn-idx="' + activeIdx + '"], .court-line[data-turn-idx="' + activeIdx + '"]');
-        els.forEach((el) => el.classList.add('playing'));
-        if (document.getElementById('follow-turn-cb')?.checked && els.length && !audioEl.paused) {
-          const scrollParent = document.getElementById('studio-active') || body;
-          const rect = els[0].getBoundingClientRect();
-          const bRect = scrollParent.getBoundingClientRect();
-          if (rect.top < bRect.top + 90 || rect.bottom > bRect.bottom - 14) {
-            els[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }
+        els.forEach((el) => {
+          el.classList.add('playing');
+          el.style.setProperty('--turn-progress', pct.toFixed(1) + '%');
+        });
+        if (!skipScroll && turnChanged && document.getElementById('follow-turn-cb')?.checked && els.length && !audioEl.paused) {
+          scrollToActiveTurn(false);
         }
       }
     }
@@ -3675,6 +4303,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         fmtTimePrecise(selectionWindow.startSec) + ' → ' + fmtTimePrecise(selectionWindow.endSec) + ' (' + dur + 's)';
       document.getElementById('highlight-text-preview').textContent = '“' + selectedText.replace(/\s+/g, ' ') + '”';
       document.getElementById('highlight-bar').classList.add('active');
+      drawWaveformTimeline();
     }
 
     document.getElementById('transcript-body').addEventListener('mouseup', () => {
@@ -3690,6 +4319,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       segmentLoopStart = null;
       const bar = document.getElementById('highlight-bar');
       if (bar) bar.classList.remove('active');
+      drawWaveformTimeline();
     }
 
     function playHighlightedSelection(loop) {
