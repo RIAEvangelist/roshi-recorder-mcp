@@ -598,6 +598,16 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .mini-tag.topic-medical { background: rgba(52,211,153,0.16); color: #a7f3d0; border: 1px solid rgba(52,211,153,0.34); }
     .mini-tag.topic-consumer { background: rgba(251,146,60,0.16); color: #fed7aa; border: 1px solid rgba(251,146,60,0.34); }
     .mini-tag.topic-personal { background: rgba(244,114,182,0.16); color: #fbcfe8; border: 1px solid rgba(244,114,182,0.34); }
+    .mini-tag.safety {
+      background: rgba(239, 68, 68, 0.22);
+      color: #fecaca;
+      border: 1px solid rgba(248, 113, 113, 0.62);
+    }
+    .mini-tag.emotion {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.40);
+    }
     .mini-tag.audio-event { background: rgba(167,139,250,0.16); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.30); }
     .mini-tag.custom { background: rgba(45,212,191,0.16); color: #99f6e4; border: 1px solid rgba(45,212,191,0.35); }
     .mini-tag.transcribing {
@@ -606,6 +616,184 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       border: 1px solid rgba(192,132,252,0.65);
       animation: tx-pulse 1.5s ease-in-out infinite;
     }
+
+    /* Local Cached Account Avatars */
+    .acct-avatar-xs {
+      width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+      border: 1px solid rgba(212,168,83,0.55); background: #0f192a;
+    }
+    .acct-avatar-sm {
+      width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+      border: 1.5px solid rgba(212,168,83,0.62); background: #0f192a;
+    }
+    .acct-avatar-md {
+      width: 38px; height: 38px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+      border: 1.5px solid rgba(212,168,83,0.62); background: #0f192a;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.35);
+    }
+    .vi-account-wrap {
+      display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden;
+    }
+    .vi-account-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vi-top-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 7px;
+    }
+    .vi-gist {
+      font-size: 0.74rem; color: #9fb0c8; line-height: 1.35;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    /* Per-Recording Lifecycle Status Pills */
+    .lc-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 0.67rem; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+      letter-spacing: 0.02em; flex-shrink: 0; border: 1px solid transparent;
+    }
+    .lc-pill.lc-downloading {
+      background: rgba(56,189,248,0.22); color: #bae6fd; border-color: rgba(56,189,248,0.6);
+      animation: tx-pulse 1.5s ease-in-out infinite;
+    }
+    .lc-pill.lc-transcribing {
+      background: rgba(192,132,252,0.24); color: #f3e8ff; border-color: rgba(192,132,252,0.65);
+      animation: tx-pulse 1.5s ease-in-out infinite;
+    }
+    .lc-pill.lc-analyzing {
+      background: rgba(212,168,83,0.22); color: #fde68a; border-color: rgba(212,168,83,0.6);
+      animation: tx-pulse 1.5s ease-in-out infinite;
+    }
+    .lc-pill.lc-complete {
+      background: rgba(52,211,153,0.16); color: #a7f3d0; border-color: rgba(52,211,153,0.44);
+    }
+    .lc-pill.lc-draft {
+      background: rgba(56,189,248,0.11); color: #cbd5e1; border-color: rgba(148,163,184,0.32);
+    }
+    .lc-pill.lc-pending {
+      background: rgba(148,163,184,0.10); color: #94a3b8; border-color: rgba(148,163,184,0.26);
+    }
+    .lc-pill.lc-error {
+      background: rgba(239,68,68,0.22); color: #fecaca; border-color: rgba(248,113,113,0.58);
+    }
+
+    /* Batch Smart-Title Progress Bar */
+    .batch-analyze-bar {
+      display: none;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: rgba(212,168,83,0.10);
+      border: 1px solid rgba(212,168,83,0.36);
+      font-size: 0.74rem;
+      color: #fde68a;
+    }
+    .batch-analyze-bar.visible { display: block; }
+
+    /* Inline Title Rename & Smart Title Suggestion Bar */
+    .studio-title-main {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .inline-rename-form {
+      display: none; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px;
+    }
+    .inline-rename-form.open { display: flex; }
+    .inline-rename-form input { min-width: 260px; flex: 1; padding: 6px 10px; font-size: 0.90rem; }
+    .smart-title-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 9px;
+      padding: 7px 11px;
+      border-radius: 10px;
+      background: rgba(212, 168, 83, 0.10);
+      border: 1px solid rgba(212, 168, 83, 0.36);
+      font-size: 0.80rem;
+    }
+    .smart-title-bar.visible { display: flex; }
+
+    /* Gist, Sentiment, Vibe & Forensics Summary Card */
+    .gist-card {
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, rgba(13, 24, 41, 0.92), rgba(9, 17, 30, 0.94));
+      padding: 12px 18px;
+    }
+    .gist-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .gist-head-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .gist-title { font-size: 0.86rem; font-weight: 700; color: var(--gold); letter-spacing: 0.02em; }
+    .sentiment-pill {
+      font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+      background: rgba(56,189,248,0.16); color: #bae6fd; border: 1px solid rgba(56,189,248,0.38);
+    }
+    .sentiment-pill.high {
+      background: rgba(239,68,68,0.22); color: #fecaca; border-color: rgba(248,113,113,0.58);
+    }
+    .sentiment-pill.tense {
+      background: rgba(245,158,11,0.18); color: #fde68a; border-color: rgba(245,158,11,0.44);
+    }
+    .sentiment-pill.warm {
+      background: rgba(52,211,153,0.16); color: #a7f3d0; border-color: rgba(52,211,153,0.42);
+    }
+    .engine-pill {
+      font-size: 0.69rem; padding: 2px 7px; border-radius: 999px;
+      background: rgba(148,163,184,0.12); color: var(--muted); border: 1px solid var(--border-soft);
+    }
+    .gist-body { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+    .gist-body.collapsed { display: none; }
+    .gist-summary-text {
+      margin: 0; font-size: 0.89rem; line-height: 1.54; color: #f1f5f9;
+    }
+    .gist-vibe-row {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      font-size: 0.81rem; color: #cbd5e1;
+      padding: 7px 10px; border-radius: 9px;
+      background: rgba(8,16,28,0.64); border: 1px solid var(--border-soft);
+    }
+    .gist-flags { display: flex; flex-direction: column; gap: 7px; }
+    .flag-box {
+      padding: 9px 11px; border-radius: 10px;
+      background: rgba(245, 158, 11, 0.10);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+    }
+    .flag-box.high {
+      background: rgba(239, 68, 68, 0.13);
+      border-color: rgba(248, 113, 113, 0.58);
+    }
+    .flag-box-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 0.79rem; font-weight: 700; color: #fde68a; margin-bottom: 5px;
+    }
+    .flag-box.high .flag-box-head { color: #fecaca; }
+    .flag-quotes { display: flex; flex-direction: column; gap: 4px; }
+    .flag-quote-btn {
+      text-align: left; width: 100%; justify-content: flex-start;
+      padding: 5px 8px; border-radius: 7px; font-weight: 400; font-size: 0.78rem;
+      background: rgba(8,16,28,0.68); border: 1px solid var(--border-soft); color: #e2e8f0;
+      line-height: 1.4;
+    }
+    .flag-quote-btn:hover { border-color: var(--cyan); background: rgba(56,189,248,0.12); }
+    .flag-quote-ts {
+      font-family: var(--mono); font-size: 0.72rem; color: var(--cyan); font-weight: 700; flex-shrink: 0;
+    }
+    .gist-cols {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px;
+    }
+    .gist-col-box {
+      padding: 9px 11px; border-radius: 9px;
+      background: rgba(8,16,28,0.62); border: 1px solid var(--border-soft);
+    }
+    .gist-col-title {
+      font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--gold); margin-bottom: 5px;
+    }
+    .gist-list {
+      margin: 0; padding-left: 16px; font-size: 0.80rem; line-height: 1.48; color: #dbeafe;
+    }
+    .gist-list li { margin-bottom: 3px; }
     @keyframes tx-pulse {
       0%, 100% { box-shadow: 0 0 0 0 rgba(192,132,252,0.45); }
       50% { box-shadow: 0 0 0 4px rgba(192,132,252,0.0); }
@@ -1260,15 +1448,22 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               <span class="explorer-title">Vault Recordings</span>
               <div class="row" style="gap:6px;">
                 <span class="muted" id="vault-filter-count" style="font-size:0.76rem;">—</span>
+                <button type="button" id="batch-smart-title-btn" class="sm" style="display:none; padding:3px 8px; font-size:0.72rem;" onclick="triggerBatchSmartTitle()" title="Generate concise relevant titles & gists for all timestamp-only recordings">✦ Smart-Title</button>
                 <button type="button" class="ghost xs" onclick="loadVaultList()" title="Refresh vault list">Refresh</button>
+              </div>
+            </div>
+            <div id="batch-analyze-bar" class="batch-analyze-bar" role="status" aria-live="polite">
+              <div id="batch-analyze-text">Generating smart titles &amp; gists…</div>
+              <div class="sync-bar-track" style="margin-top:5px;">
+                <div id="batch-analyze-fill" class="sync-bar-fill" style="width:10%;"></div>
               </div>
             </div>
             <input id="vault-search-input" class="explorer-search" type="search" placeholder="Search transcripts, titles, speakers…" oninput="debouncedVaultSearch()">
             <select id="vault-account-select" aria-label="Filter recordings by account" onchange="onVaultAccountSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
               <option value="">All Accounts</option>
             </select>
-            <select id="vault-tag-select" aria-label="Filter recordings by content tag" onchange="onVaultTagSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
-              <option value="">All Content Tags</option>
+            <select id="vault-tag-select" aria-label="Filter recordings by content tag or status" onchange="onVaultTagSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
+              <option value="">All Tags &amp; Statuses</option>
             </select>
           </div>
           <div id="vault-list" class="vault-list">
@@ -1290,8 +1485,28 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
             <div class="studio-head">
               <div class="studio-title-row">
                 <div style="min-width:0; flex:1;">
-                  <h2 id="studio-rec-title" class="studio-title">—</h2>
+                  <div class="studio-title-main">
+                    <img id="studio-account-avatar" class="acct-avatar-sm" alt="" style="display:none;">
+                    <h2 id="studio-rec-title" class="studio-title">—</h2>
+                    <span id="studio-lifecycle-pill" class="lc-pill lc-draft" style="display:none;"></span>
+                    <button type="button" id="studio-rename-btn" class="ghost xs" onclick="startInlineRename()" title="Rename this recording title">✎ Rename</button>
+                  </div>
+                  <form id="studio-rename-form" class="inline-rename-form" onsubmit="submitInlineRename(event)">
+                    <input id="studio-rename-input" type="text" placeholder="Enter a clear, descriptive title…" autocomplete="off">
+                    <button type="submit" class="primary xs">Save Title</button>
+                    <button type="button" class="ghost xs" onclick="cancelInlineRename()">Cancel</button>
+                  </form>
                   <div id="studio-rec-meta" class="studio-meta"></div>
+                  <div id="smart-title-bar" class="smart-title-bar">
+                    <div style="min-width:0; flex:1;">
+                      <strong style="color:var(--gold);">✦ Suggested Relevant Title:</strong>
+                      <span id="smart-title-text" style="color:var(--text); margin-left:4px;"></span>
+                    </div>
+                    <div class="row" style="gap:6px;">
+                      <button type="button" class="primary xs" onclick="applySuggestedTitle()">Apply Title</button>
+                      <button type="button" class="ghost xs" onclick="refreshStudioAnalysis(true)" title="Re-analyze (uses running local LLM if available)">Re-Analyze</button>
+                    </div>
+                  </div>
                   <div id="studio-tags-bar" class="studio-tags-bar"></div>
                 </div>
                 <div class="row" style="gap:6px; align-items:center;">
@@ -1353,6 +1568,22 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                 </div>
               </div>
               <div id="clip-download-banner" class="toast" style="margin:0; display:none;"></div>
+            </div>
+
+            <!-- Concise Gist, Sentiment, Vibe & Safety/Forensics Summary Card -->
+            <div id="studio-gist-card" class="gist-card" style="display:none;">
+              <div class="gist-head">
+                <div class="gist-head-left">
+                  <span class="gist-title">✦ Gist, Vibe &amp; Forensics Summary</span>
+                  <span id="gist-sentiment-pill" class="sentiment-pill">Calm / Neutral</span>
+                  <span id="gist-engine-pill" class="engine-pill">Local Analyzer</span>
+                </div>
+                <div class="row" style="gap:6px;">
+                  <button type="button" id="gist-refresh-btn" class="cyan xs" onclick="refreshStudioAnalysis(true)" title="Re-run analysis (automatically uses a running local LLM from Roshi Model Manager if loaded)">✦ Refresh / LLM Analyze</button>
+                  <button type="button" id="gist-toggle-btn" class="ghost xs" onclick="toggleGistCard()">Hide ▴</button>
+                </div>
+              </div>
+              <div id="gist-body" class="gist-body"></div>
             </div>
 
             <!-- Transcript View Switcher + Edit Tools -->
@@ -1693,6 +1924,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     let currentStudio = null;
     let activeTranscriptionId = null;
     let transcribePollTimer = null;
+    let batchAnalyzePollTimer = null;
+    let gistCollapsed = false;
     let showStudioAddTagForm = false;
     let transcriptViewMode = 'diarization'; // 'diarization' | 'court'
     let editingTurnIndex = null;
@@ -1812,6 +2045,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const cat = String(tag.category || '');
       const id = String(tag.id || '');
       if (cat === 'transcribing') return 'transcribing';
+      if (cat === 'safety') return 'safety';
+      if (cat === 'emotion') return 'emotion';
       if (id === 'court_diarized') return 'court';
       if (id === 'google_draft') return 'draft';
       if (cat === 'custom') return 'custom';
@@ -1911,6 +2146,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         renderVaultAccountChips(data.account_counts || [], data.total_vault_recordings || 0);
         renderVaultTagSelect(data.tag_counts || []);
         renderGlobalTranscriptionBanner(data.active_transcriptions || []);
+        renderBatchAnalyzeStatus(data.batch_analyze_job || null, Number(data.generic_title_count || 0));
         renderVaultList(data.recordings || [], data.total_vault_recordings || 0);
         document.getElementById('badge-vault-count').textContent = String(data.total_vault_recordings ?? (data.recordings || []).length);
         if (autoSelectFirst && !selectedRecordingId && Array.isArray(data.recordings) && data.recordings.length) {
@@ -1945,15 +2181,125 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       sel.innerHTML = '';
       const allOpt = document.createElement('option');
       allOpt.value = '';
-      allOpt.textContent = 'All Content Tags';
+      allOpt.textContent = 'All Tags & Statuses';
       sel.appendChild(allOpt);
+
+      // Group tags into clean categories for instant scanning
+      const groups = [
+        { key: 'safety', label: 'Safety, Abuse / DV & Evidence' },
+        { key: 'emotion', label: 'Sentiments & Emotions' },
+        { key: 'topic', label: 'Content Topics' },
+        { key: 'audio_event', label: 'Audio Events' },
+        { key: 'custom', label: 'Custom Tags' },
+        { key: 'other', label: 'Format & Live Status' },
+      ];
+      const byGroup = {};
+      groups.forEach((g) => { byGroup[g.key] = []; });
       tagCounts.forEach((t) => {
-        const opt = document.createElement('option');
-        opt.value = t.id;
-        opt.textContent = t.label + ' (' + t.count + ')';
-        sel.appendChild(opt);
+        const cat = String(t.category || '');
+        if (byGroup[cat]) byGroup[cat].push(t);
+        else byGroup.other.push(t);
       });
+      groups.forEach((g) => {
+        if (!byGroup[g.key].length) return;
+        const og = document.createElement('optgroup');
+        og.label = g.label;
+        byGroup[g.key].forEach((t) => {
+          const opt = document.createElement('option');
+          opt.value = t.id;
+          opt.textContent = t.label + ' (' + t.count + ')';
+          og.appendChild(opt);
+        });
+        sel.appendChild(og);
+      });
+
+      const lcGroup = document.createElement('optgroup');
+      lcGroup.label = 'Lifecycle Status';
+      [
+        { id: 'downloading', label: 'Downloading…' },
+        { id: 'transcribing', label: 'Transcribing…' },
+        { id: 'analyzing', label: 'Analyzing…' },
+        { id: 'complete', label: 'Complete (Court + Gist)' },
+        { id: 'court_ready', label: 'Court Complete' },
+        { id: 'archived_draft', label: 'Downloaded · Draft' },
+        { id: 'pending_audio', label: 'Pending Audio' },
+      ].forEach((lc) => {
+        const opt = document.createElement('option');
+        opt.value = lc.id;
+        opt.textContent = lc.label;
+        lcGroup.appendChild(opt);
+      });
+      sel.appendChild(lcGroup);
+
       sel.value = cur;
+    }
+
+    function renderBatchAnalyzeStatus(job, genericCount) {
+      const btn = document.getElementById('batch-smart-title-btn');
+      const bar = document.getElementById('batch-analyze-bar');
+      const txt = document.getElementById('batch-analyze-text');
+      const fill = document.getElementById('batch-analyze-fill');
+      const isRunning = !!(job && job.status === 'running');
+      if (btn) {
+        if (isRunning) {
+          btn.style.display = 'inline-flex';
+          btn.disabled = true;
+          btn.textContent = '✦ Titling…';
+        } else if (genericCount > 0) {
+          btn.style.display = 'inline-flex';
+          btn.disabled = false;
+          btn.textContent = '✦ Smart-Title (' + genericCount + ')';
+        } else {
+          btn.style.display = 'none';
+        }
+      }
+      if (bar) {
+        if (isRunning) {
+          bar.classList.add('visible');
+          const cur = Number(job.current || 0);
+          const tot = Number(job.total || 0);
+          const pct = tot > 0 ? Math.min(100, Math.max(5, Math.round((cur / tot) * 100))) : 25;
+          if (txt) txt.textContent = job.message || ('Generating smart titles (' + cur + '/' + tot + ')…');
+          if (fill) fill.style.width = pct + '%';
+          if (!batchAnalyzePollTimer) {
+            batchAnalyzePollTimer = setInterval(() => {
+              loadVaultList();
+              if (selectedRecordingId) selectRecording(selectedRecordingId, true);
+            }, 1200);
+          }
+        } else {
+          bar.classList.remove('visible');
+          if (batchAnalyzePollTimer) {
+            clearInterval(batchAnalyzePollTimer);
+            batchAnalyzePollTimer = null;
+            if (job && job.message) showToast(job.message, job.status === 'failed');
+            if (selectedRecordingId) selectRecording(selectedRecordingId, true);
+          }
+        }
+      }
+    }
+
+    async function triggerBatchSmartTitle() {
+      const btn = document.getElementById('batch-smart-title-btn');
+      if (btn) { btn.disabled = true; btn.textContent = '✦ Starting…'; }
+      try {
+        const resp = await fetch('/api/v1/vault/batch-analyze', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ only_generic_titles: true, apply_smart_titles: true, prefer_local_llm: false }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showToast(data.error || 'Could not start smart-title batch.', true);
+          if (btn) btn.disabled = false;
+          return;
+        }
+        renderBatchAnalyzeStatus(data.job || { status: 'running' }, 1);
+        showToast('Generating relevant titles & gists for timestamp-named recordings…', false);
+      } catch (err) {
+        showToast('Smart-title batch failed: ' + err, true);
+        if (btn) btn.disabled = false;
+      }
     }
 
     function renderGlobalTranscriptionBanner(activeList) {
@@ -2024,15 +2370,40 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         btn.className = 'vault-item' + (rec.recording_id === selectedRecordingId ? ' active' : '');
         btn.onclick = () => selectRecording(rec.recording_id);
 
+        const topRow = document.createElement('div');
+        topRow.className = 'vi-top-row';
         const title = document.createElement('div');
         title.className = 'vi-title';
         title.textContent = rec.title || rec.recording_id;
-        btn.appendChild(title);
+        title.style.flex = '1';
+        topRow.appendChild(title);
+        if (rec.lifecycle && rec.lifecycle.label) {
+          const lc = document.createElement('span');
+          lc.className = 'lc-pill ' + (rec.lifecycle.css || 'lc-draft');
+          lc.textContent = rec.lifecycle.label;
+          if (rec.lifecycle.detail) lc.title = rec.lifecycle.detail;
+          topRow.appendChild(lc);
+        }
+        btn.appendChild(topRow);
 
         const meta = document.createElement('div');
         meta.className = 'vi-meta';
         const left = document.createElement('span');
-        left.textContent = (rec.created_at ? String(rec.created_at).slice(0, 10) : '—') + ' · ' + (rec.account || 'local');
+        left.className = 'vi-account-wrap';
+        if (rec.account_avatar_url) {
+          const av = document.createElement('img');
+          av.className = 'acct-avatar-xs';
+          av.src = withQueryToken(rec.account_avatar_url);
+          av.alt = rec.account || '';
+          av.title = 'Account: ' + (rec.account || 'local');
+          av.loading = 'lazy';
+          av.onerror = () => { av.style.display = 'none'; };
+          left.appendChild(av);
+        }
+        const leftTxt = document.createElement('span');
+        leftTxt.className = 'vi-account-text';
+        leftTxt.textContent = (rec.created_at ? String(rec.created_at).slice(0, 10) : '—') + ' · ' + (rec.account || 'local');
+        left.appendChild(leftTxt);
         const right = document.createElement('span');
         right.className = 'mono';
         right.textContent = fmtTime(rec.duration_seconds || 0);
@@ -2043,7 +2414,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const badges = document.createElement('div');
         badges.className = 'vi-badges';
         const ctags = Array.isArray(rec.content_tags) ? rec.content_tags : [];
-        ctags.slice(0, 5).forEach((tg) => {
+        ctags.slice(0, 6).forEach((tg) => {
           const t = document.createElement('span');
           t.className = 'mini-tag ' + tagCssClass(tg);
           t.textContent = tg.label;
@@ -2068,6 +2439,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           sn.className = 'vi-snippet';
           sn.textContent = rec.matches[0].snippet;
           btn.appendChild(sn);
+        } else if (rec.gist_preview) {
+          const gp = document.createElement('div');
+          gp.className = 'vi-gist';
+          gp.textContent = rec.gist_preview;
+          btn.appendChild(gp);
         }
         list.appendChild(btn);
       });
@@ -2210,13 +2586,234 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    function startInlineRename() {
+      if (!currentStudio || !currentStudio.recording) return;
+      const form = document.getElementById('studio-rename-form');
+      const inp = document.getElementById('studio-rename-input');
+      if (!form || !inp) return;
+      inp.value = currentStudio.recording.title || '';
+      form.classList.add('open');
+      setTimeout(() => { inp.focus(); inp.select(); }, 10);
+    }
+
+    function cancelInlineRename() {
+      const form = document.getElementById('studio-rename-form');
+      if (form) form.classList.remove('open');
+    }
+
+    async function renameStudioTitle(newTitle) {
+      if (!selectedRecordingId) return;
+      const cleaned = String(newTitle || '').trim();
+      if (!cleaned) { showTxToast('Title cannot be empty.', true); return; }
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/rename', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ title: cleaned }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) { showTxToast(data.error || 'Could not rename recording.', true); return; }
+        cancelInlineRename();
+        if (data.studio) renderStudio(data.studio);
+        showTxToast('Title updated to "' + cleaned + '" (original title preserved in audit metadata).', false);
+        loadVaultList();
+      } catch (err) {
+        showTxToast('Rename failed: ' + err, true);
+      }
+    }
+
+    function submitInlineRename(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const inp = document.getElementById('studio-rename-input');
+      renameStudioTitle(inp ? inp.value : '');
+    }
+
+    function applySuggestedTitle() {
+      const sug = currentStudio && currentStudio.analysis && currentStudio.analysis.suggested_title;
+      if (!sug) return;
+      renameStudioTitle(sug);
+    }
+
+    async function refreshStudioAnalysis(preferLlm) {
+      if (!selectedRecordingId) return;
+      const btn = document.getElementById('gist-refresh-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Analyzing…'; }
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/analyze', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ prefer_local_llm: !!preferLlm, apply_smart_title_if_generic: false }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showTxToast(data.error || 'Analysis failed.', true);
+          return;
+        }
+        if (data.studio) renderStudio(data.studio);
+        showTxToast('Gist, vibe, sentiment & safety flags refreshed (' + ((data.analysis && data.analysis.engine) || 'local') + ').', false);
+        loadVaultList();
+      } catch (err) {
+        showTxToast('Analysis failed: ' + err, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '✦ Refresh / LLM Analyze'; }
+      }
+    }
+
+    function toggleGistCard() {
+      gistCollapsed = !gistCollapsed;
+      const body = document.getElementById('gist-body');
+      const btn = document.getElementById('gist-toggle-btn');
+      if (body) body.classList.toggle('collapsed', gistCollapsed);
+      if (btn) btn.textContent = gistCollapsed ? 'Show ▾' : 'Hide ▴';
+    }
+
+    function sentimentCssClass(sent) {
+      const s = String(sent || '').toLowerCase();
+      if (s.includes('hostile') || s.includes('high-tension') || s.includes('confrontational') || s.includes('distressed')) return 'high';
+      if (s.includes('tense') || s.includes('frustrated') || s.includes('sad') || s.includes('mixed')) return 'tense';
+      if (s.includes('warm') || s.includes('positive') || s.includes('cooperative')) return 'warm';
+      return '';
+    }
+
+    function renderGistCard(studio) {
+      const card = document.getElementById('studio-gist-card');
+      const body = document.getElementById('gist-body');
+      const sentPill = document.getElementById('gist-sentiment-pill');
+      const engPill = document.getElementById('gist-engine-pill');
+      const togBtn = document.getElementById('gist-toggle-btn');
+      if (!card || !body) return;
+      const an = studio && studio.analysis;
+      if (!an) {
+        card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      if (sentPill) {
+        sentPill.textContent = an.sentiment || 'Calm / Neutral';
+        sentPill.className = 'sentiment-pill ' + sentimentCssClass(an.sentiment);
+      }
+      if (engPill) {
+        engPill.textContent = an.engine || 'Local Fast Forensic Analyzer';
+      }
+      if (togBtn) togBtn.textContent = gistCollapsed ? 'Show ▾' : 'Hide ▴';
+      body.classList.toggle('collapsed', gistCollapsed);
+      body.innerHTML = '';
+
+      if (an.gist) {
+        const p = document.createElement('p');
+        p.className = 'gist-summary-text';
+        p.textContent = an.gist;
+        body.appendChild(p);
+      }
+
+      const vibeRow = document.createElement('div');
+      vibeRow.className = 'gist-vibe-row';
+      const vibeSpan = document.createElement('span');
+      vibeSpan.innerHTML = '<strong style="color:var(--gold);">Vibe &amp; Feel:</strong> ' + escapeHtml(an.vibe_and_feel || '—');
+      vibeRow.appendChild(vibeSpan);
+      const emos = Array.isArray(an.emotions) ? an.emotions : [];
+      emos.forEach((em) => {
+        const chip = document.createElement('span');
+        chip.className = 'mini-tag emotion';
+        chip.textContent = em;
+        vibeRow.appendChild(chip);
+      });
+      body.appendChild(vibeRow);
+
+      // High-Visibility Forensics / DV / Violence / Police / Court / Evidence Flags
+      const flags = Array.isArray(an.noteworthy_flags) ? an.noteworthy_flags : [];
+      if (flags.length) {
+        const flagsWrap = document.createElement('div');
+        flagsWrap.className = 'gist-flags';
+        flags.forEach((fl) => {
+          const box = document.createElement('div');
+          box.className = 'flag-box' + (fl.severity === 'high' ? ' high' : '');
+          const head = document.createElement('div');
+          head.className = 'flag-box-head';
+          head.innerHTML =
+            '<span>' + (fl.severity === 'high' ? '⚠ ' : '★ ') + escapeHtml(fl.label || 'Noteworthy') + '</span>' +
+            '<span class="muted" style="font-size:0.72rem; font-weight:600;">' +
+              escapeHtml((fl.terms || []).slice(0, 4).join(', ')) +
+            '</span>';
+          box.appendChild(head);
+
+          const quotesDiv = document.createElement('div');
+          quotesDiv.className = 'flag-quotes';
+          (fl.evidence || []).forEach((ev) => {
+            const qBtn = document.createElement('button');
+            qBtn.type = 'button';
+            qBtn.className = 'flag-quote-btn';
+            qBtn.title = 'Click to jump audio directly to ' + fmtTime((ev.start_ms || 0) / 1000);
+            qBtn.onclick = () => playFromSeconds((ev.start_ms || 0) / 1000);
+            qBtn.innerHTML =
+              '<span class="flag-quote-ts">▶ ' + fmtTime((ev.start_ms || 0) / 1000) + '</span>' +
+              '<span><strong>' + escapeHtml(ev.speaker || 'Speaker') + ':</strong> “' + escapeHtml(ev.quote || '') + '”</span>';
+            quotesDiv.appendChild(qBtn);
+          });
+          box.appendChild(quotesDiv);
+          flagsWrap.appendChild(box);
+        });
+        body.appendChild(flagsWrap);
+      }
+
+      // Key Points + Action Items side-by-side
+      const kps = Array.isArray(an.key_points) ? an.key_points : [];
+      const acts = Array.isArray(an.action_items) ? an.action_items : [];
+      if (kps.length || acts.length) {
+        const cols = document.createElement('div');
+        cols.className = 'gist-cols';
+        if (kps.length) {
+          const c1 = document.createElement('div');
+          c1.className = 'gist-col-box';
+          c1.innerHTML = '<div class="gist-col-title">Key Points</div><ul class="gist-list">' +
+            kps.map((pt) => '<li>' + escapeHtml(pt) + '</li>').join('') + '</ul>';
+          cols.appendChild(c1);
+        }
+        const c2 = document.createElement('div');
+        c2.className = 'gist-col-box';
+        c2.innerHTML = '<div class="gist-col-title">Action Items &amp; Follow-Ups</div>' +
+          (acts.length
+            ? ('<ul class="gist-list">' + acts.map((a) => '<li>' + escapeHtml(a) + '</li>').join('') + '</ul>')
+            : '<div class="muted" style="font-size:0.78rem;">No explicit commitments or follow-up deadlines detected.</div>');
+        cols.appendChild(c2);
+        body.appendChild(cols);
+      }
+    }
+
     function renderStudio(studio) {
       currentStudio = studio;
       document.getElementById('studio-empty').style.display = 'none';
       document.getElementById('studio-active').style.display = 'block';
+      cancelInlineRename();
 
       const rec = studio.recording || {};
       document.getElementById('studio-rec-title').textContent = rec.title || rec.recording_id || 'Untitled';
+
+      // Account avatar & lifecycle pill in Studio header
+      const avEl = document.getElementById('studio-account-avatar');
+      if (avEl) {
+        if (studio.account_avatar_url) {
+          avEl.src = withQueryToken(studio.account_avatar_url);
+          avEl.alt = rec.account || '';
+          avEl.title = 'Account: ' + (rec.account || 'local');
+          avEl.style.display = 'inline-block';
+          avEl.onerror = () => { avEl.style.display = 'none'; };
+        } else {
+          avEl.style.display = 'none';
+        }
+      }
+      const lcEl = document.getElementById('studio-lifecycle-pill');
+      if (lcEl) {
+        if (studio.lifecycle && studio.lifecycle.label) {
+          lcEl.textContent = studio.lifecycle.label;
+          lcEl.className = 'lc-pill ' + (studio.lifecycle.css || 'lc-draft');
+          lcEl.title = studio.lifecycle.detail || '';
+          lcEl.style.display = 'inline-flex';
+        } else {
+          lcEl.style.display = 'none';
+        }
+      }
+
       const metaParts = [
         'Account: ' + (rec.account || 'local'),
         'Date: ' + (rec.created_at ? formatTimestamp(rec.created_at) : '—'),
@@ -2225,12 +2822,29 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         rec.audio_sha256 ? ('SHA-256: ' + String(rec.audio_sha256).slice(0, 12) + '…') : ''
       ].filter(Boolean);
       document.getElementById('studio-rec-meta').innerHTML = metaParts.map((p) => '<span>' + escapeHtml(p) + '</span>').join('');
+
+      // Suggested Smart Title bar (when suggested title improves on a generic timestamp title)
+      const stBar = document.getElementById('smart-title-bar');
+      const stTxt = document.getElementById('smart-title-text');
+      const sugTitle = studio.analysis && studio.analysis.suggested_title ? String(studio.analysis.suggested_title).trim() : '';
+      if (stBar && stTxt) {
+        if (sugTitle && sugTitle !== String(rec.title || '').trim()) {
+          stTxt.textContent = sugTitle;
+          stBar.classList.add('visible');
+        } else {
+          stBar.classList.remove('visible');
+        }
+      }
+
       const editStatus = document.getElementById('studio-edit-status');
       if (studio.edited_at) {
         editStatus.textContent = 'Edited ' + formatTimestamp(studio.edited_at) + ' (' + (studio.correction_count || 0) + ' edit(s))';
       } else {
         editStatus.textContent = '';
       }
+
+      // Gist, Sentiment, Vibe & Safety/Forensics Summary Card
+      renderGistCard(studio);
 
       // Content tags + Live Transcribing Note + GPU Transcribe Button
       renderStudioTags(studio);
@@ -3172,6 +3786,14 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         const titleRow = document.createElement('div');
         titleRow.className = 'acct-title';
+        const avUrl = acct.avatar_url || ('/api/v1/accounts/avatar/' + encodeURIComponent(acct.alias || ''));
+        const avImg = document.createElement('img');
+        avImg.className = 'acct-avatar-md';
+        avImg.src = withQueryToken(avUrl);
+        avImg.alt = acct.alias || '';
+        avImg.loading = 'lazy';
+        avImg.onerror = () => { avImg.style.display = 'none'; };
+        titleRow.appendChild(avImg);
         const aliasSpan = document.createElement('span');
         aliasSpan.className = 'acct-alias';
         aliasSpan.textContent = acct.alias || 'default';
@@ -3584,10 +4206,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           const row = document.createElement('div');
           row.className = 'account-row';
           const fCnt = Number(src.count || 0);
+          const avUrl = withQueryToken('/api/v1/accounts/avatar/' + encodeURIComponent(src.account || ''));
           row.innerHTML =
             '<div class="acct-main">' +
-              '<div class="acct-title"><span class="acct-alias">' + escapeHtml(src.account) + '</span>' +
-              '<span class="mini-tag">' + fCnt + ' vaulted ' + (fCnt === 1 ? 'file' : 'files') + '</span></div>' +
+              '<div class="acct-title">' +
+                '<img class="acct-avatar-md" src="' + escapeHtml(avUrl) + '" alt="' + escapeHtml(src.account) + '" loading="lazy" onerror="this.style.display=\'none\'">' +
+                '<span class="acct-alias">' + escapeHtml(src.account) + '</span>' +
+                '<span class="mini-tag">' + fCnt + ' vaulted ' + (fCnt === 1 ? 'file' : 'files') + '</span></div>' +
               '<div class="acct-meta"><span>Sources: ' + escapeHtml((src.sources || []).join(', ') || 'vault') + '</span>' +
               '<span>Not connected for live auto-sync</span></div>' +
             '</div>';

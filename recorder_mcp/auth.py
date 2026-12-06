@@ -850,6 +850,11 @@ class AccountProfile:
     def safe_dict(self, *, is_default: bool | None = None) -> dict[str, Any]:
         """Return metadata safe to display to agents/users (zero credentials)."""
         cookies_path = Path(self.cookies_file) if self.cookies_file else None
+        acct_dir = Path(self.profile_dir).parent if self.profile_dir else None
+        has_avatar = bool(
+            acct_dir
+            and any((acct_dir / f"avatar{ext}").is_file() for ext in (".jpg", ".jpeg", ".png", ".webp"))
+        )
         return {
             "alias": self.alias,
             "email": self.email,
@@ -859,6 +864,7 @@ class AccountProfile:
             "first_party_api_url": self.first_party_api_url,
             "has_cookies": bool(cookies_path and cookies_path.exists()),
             "has_browser_profile": bool(self.profile_dir and Path(self.profile_dir).exists()),
+            "has_avatar": has_avatar,
             "last_verified_at": self.last_verified_at,
             "last_sync_at": self.last_sync_at,
         }
@@ -1259,6 +1265,85 @@ def fetch_client_config_with_cookies(
     return data, updated
 
 
+def find_cached_avatar_path(store: AccountStore, account_key: str) -> Path | None:
+    """Resolve a cached local avatar image for an account alias, email, local-part, or `<local>_drive`."""
+    raw = str(account_key or "").strip().lower()
+    if not raw:
+        return None
+    stripped = raw[:-6] if raw.endswith("_drive") else raw
+    candidates: list[AccountProfile] = []
+    for prof in store.list_accounts():
+        alias_low = prof.alias.lower()
+        email_low = str(prof.email or "").lower()
+        local_part = email_low.split("@", 1)[0] if "@" in email_low else ""
+        keys = {alias_low, email_low, local_part}
+        if raw in keys or stripped in keys:
+            candidates.append(prof)
+            break
+    for prof in candidates:
+        acct_dir = store.accounts_dir / prof.alias
+        for ext in (".jpg", ".jpeg", ".png", ".webp"):
+            p = acct_dir / f"avatar{ext}"
+            if p.is_file() and p.stat().st_size > 100:
+                return p
+    return None
+
+
+def fetch_and_cache_account_avatar(
+    store: AccountStore,
+    profile: AccountProfile,
+    *,
+    force: bool = False,
+    timeout: float = 12.0,
+) -> Path | None:
+    """Fetch the user's Google account icon once and store it locally under `accounts/<alias>/avatar.*`."""
+    acct_dir = store.accounts_dir / profile.alias
+    acct_dir.mkdir(parents=True, exist_ok=True)
+    if not force:
+        for ext in (".jpg", ".jpeg", ".png", ".webp"):
+            existing = acct_dir / f"avatar{ext}"
+            if existing.is_file() and existing.stat().st_size > 100:
+                return existing
+
+    cookies = store.load_cookies_list(profile)
+    if not cookies:
+        return None
+    jar = build_httpx_cookies(cookies)
+    url = f"{RECORDER_ORIGIN}/?authuser={int(profile.authuser)}" if profile.authuser else f"{RECORDER_ORIGIN}/"
+    try:
+        with httpx.Client(cookies=jar, follow_redirects=True, timeout=timeout) as http:
+            resp = http.get(
+                url,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    )
+                },
+            )
+            if resp.status_code >= 400:
+                return None
+            # Prefer high-res ogw avatar (`=s83-c-mo` / `=s96-c` / etc.)
+            matches = re.findall(r"https://lh\d+\.googleusercontent\.com/[^\s\"'<>\\]+", resp.text)
+            if not matches:
+                return None
+            avatar_url = next((u for u in matches if "/ogw/" in u or "/a/" in u), matches[0])
+            # Upgrade tiny s32 thumbnail to clean s96 if present
+            avatar_url = re.sub(r"=s32-", "=s96-", avatar_url)
+            img_resp = http.get(avatar_url)
+            if img_resp.status_code != 200 or len(img_resp.content) < 100:
+                return None
+            ctype = str(img_resp.headers.get("content-type") or "").lower()
+            ext = ".png" if "png" in ctype else (".webp" if "webp" in ctype else ".jpg")
+            dest = acct_dir / f"avatar{ext}"
+            tmp = dest.with_suffix(ext + ".tmp")
+            tmp.write_bytes(img_resp.content)
+            os.replace(tmp, dest)
+            return dest
+    except Exception:
+        return None
+
+
 def fetch_client_config(
     cookies: list[dict[str, Any]] | dict[str, str] | httpx.Cookies,
     *,
@@ -1581,6 +1666,10 @@ def browser_login_and_capture(
         make_default=bool(make_default or (existing_profile.is_default if existing_profile else False)),
     )
     store.save_cookies(profile, captured_cookies)
+    try:
+        fetch_and_cache_account_avatar(store, profile)
+    except Exception:
+        pass
 
     return {
         "status": "refreshed" if headless else "connected",

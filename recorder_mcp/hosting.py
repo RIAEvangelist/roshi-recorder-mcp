@@ -109,6 +109,8 @@ def _safe_account_entry(prof_or_dict: Any) -> dict[str, Any]:
         "is_default": bool(raw.get("is_default", False)),
         "has_cookies": bool(raw.get("has_cookies", False)),
         "has_browser_profile": bool(raw.get("has_browser_profile", False)),
+        "has_avatar": bool(raw.get("has_avatar", False)),
+        "avatar_url": f"/api/v1/accounts/avatar/{urllib.parse.quote(str(raw.get('alias') or ''), safe='')}" if raw.get("alias") else "",
         "last_verified_at": str(raw.get("last_verified_at") or ""),
         "last_sync_at": str(raw.get("last_sync_at") or ""),
     }
@@ -488,6 +490,9 @@ class HostingManager:
         self._activity_lock = threading.Lock()
         self._transcribe_jobs: dict[str, dict[str, Any]] = {}
         self._transcribe_lock = threading.Lock()
+        self._analyzing_ids: set[str] = set()
+        self._batch_analyze_job: dict[str, Any] | None = None
+        self._batch_analyze_lock = threading.Lock()
 
     def wait_for_rebind(self, timeout: float = 3.0) -> bool:
         """Wait until any in-flight background bind-host switch completes."""
@@ -646,7 +651,12 @@ class HostingManager:
         limit: int = 300,
         offset: int = 0,
     ) -> dict[str, Any]:
-        from .content_tags import classify_recording_tags
+        from .content_tags import (
+            classify_recording_tags,
+            compute_lifecycle_status,
+            load_cached_analysis,
+        )
+        from .intelligence import is_generic_timestamp_title
 
         vault = self._vault()
         stats = vault.stats()
@@ -655,6 +665,13 @@ class HostingManager:
         connected_emails = {str(p.email or "").lower() for p in self._account_store().list_accounts() if p.email}
         connected_locals = {e.split("@", 1)[0] for e in connected_emails if "@" in e}
         snippets = self._vault_transcript_snippets(vault)
+
+        sync_snap = self._get_sync_job_snapshot()
+        active_dl_title = ""
+        if sync_snap and sync_snap.get("status") == "running":
+            prog = sync_snap.get("progress") or {}
+            if prog.get("current_action") == "downloading":
+                active_dl_title = str(prog.get("current_title") or "").strip().lower()
 
         lim = max(1, min(int(limit or 300), 1000))
         off = max(0, int(offset or 0))
@@ -683,6 +700,11 @@ class HostingManager:
         tag_buckets: dict[str, dict[str, Any]] = {}
         active_transcriptions: list[dict[str, Any]] = []
         enriched_all: list[dict[str, Any]] = []
+        generic_title_count = 0
+
+        with self._batch_analyze_lock:
+            analyzing_snapshot = set(self._analyzing_ids)
+            batch_job_snap = dict(self._batch_analyze_job) if self._batch_analyze_job else None
 
         for it in items:
             rid = str(it.get("recording_id") or "")
@@ -694,21 +716,40 @@ class HostingManager:
             has_transcript = bool(tjson_p and Path(tjson_p).is_file())
             has_court_job = bool(job_p and Path(job_p).is_dir())
             tx_active = self._get_active_transcription_for(rid, tdir_p)
+            cached_an = load_cached_analysis(tdir_p)
+            title_str = str(it.get("title") or "")
+            is_gen_title = is_generic_timestamp_title(title_str)
+            if is_gen_title:
+                generic_title_count += 1
+            is_dl = bool(active_dl_title and title_str.strip().lower() == active_dl_title)
+            is_an = rid in analyzing_snapshot
+
             if tx_active:
                 active_transcriptions.append(
                     {
                         "recording_id": rid,
-                        "title": str(it.get("title") or rid),
+                        "title": title_str or rid,
                         "profile": str(tx_active.get("profile") or "dual"),
                         "stage": str(tx_active.get("stage") or "transcribing"),
                         "started_at": str(tx_active.get("started_at") or ""),
                         "elapsed_seconds": int(tx_active.get("elapsed_seconds") or 0),
                     }
                 )
+
+            lifecycle = compute_lifecycle_status(
+                has_audio=has_audio,
+                has_transcript=has_transcript,
+                has_court_job=has_court_job,
+                has_analysis=bool(cached_an),
+                is_downloading=is_dl,
+                active_transcription=tx_active,
+                is_analyzing=is_an,
+            )
             ctags = classify_recording_tags(
                 it,
                 transcript_text=snippets.get(rid, ""),
                 active_transcription=tx_active,
+                cached_analysis=cached_an,
             )
             for tg in ctags:
                 b = tag_buckets.setdefault(
@@ -723,8 +764,19 @@ class HostingManager:
             entry["has_transcript"] = has_transcript
             entry["has_court_job"] = has_court_job
             entry["transcribing"] = tx_active
+            entry["lifecycle"] = lifecycle
+            entry["is_generic_title"] = is_gen_title
+            entry["has_analysis"] = bool(cached_an)
+            entry["gist_preview"] = str((cached_an or {}).get("gist") or "")[:160]
+            entry["sentiment"] = str((cached_an or {}).get("sentiment") or "")
+            entry["has_safety_flags"] = any(t["category"] == "safety" for t in ctags)
             entry["content_tags"] = ctags
             entry["audio_url"] = f"/api/v1/vault/audio/{urllib.parse.quote(rid, safe='')}" if has_audio else ""
+            entry["account_avatar_url"] = (
+                f"/api/v1/accounts/avatar/{urllib.parse.quote(str(it.get('account') or ''), safe='')}"
+                if it.get("account")
+                else ""
+            )
             entry["account_connected"] = (
                 acct_low in connected_aliases or acct_low in connected_emails or acct_low in connected_locals
             )
@@ -732,12 +784,24 @@ class HostingManager:
 
         if tag_filter:
             enriched = [
-                e for e in enriched_all if any(t["id"] == tag_filter for t in e.get("content_tags", []))
+                e
+                for e in enriched_all
+                if any(t["id"] == tag_filter for t in e.get("content_tags", []))
+                or str((e.get("lifecycle") or {}).get("id") or "") == tag_filter
             ][off : off + lim]
         else:
             enriched = enriched_all[:lim]
 
-        cat_order = {"transcribing": 0, "topic": 1, "custom": 2, "audio_event": 3, "format": 4, "status": 5}
+        cat_order = {
+            "transcribing": 0,
+            "safety": 1,
+            "emotion": 2,
+            "topic": 3,
+            "custom": 4,
+            "audio_event": 5,
+            "format": 6,
+            "status": 7,
+        }
         tag_counts = sorted(
             tag_buckets.values(),
             key=lambda item: (cat_order.get(item["category"], 9), -item["count"], item["label"].lower()),
@@ -751,15 +815,22 @@ class HostingManager:
             "tag": tag_filter,
             "count": len(enriched),
             "total_vault_recordings": stats.get("total_recordings", len(enriched)),
+            "generic_title_count": generic_title_count,
             "stats": stats,
             "account_counts": account_counts,
             "tag_counts": tag_counts,
             "active_transcriptions": active_transcriptions,
+            "batch_analyze_job": batch_job_snap,
             "recordings": enriched,
         }
 
     def get_vault_recording_studio(self, recording_id: str) -> dict[str, Any]:
-        from .content_tags import classify_recording_tags
+        from .content_tags import (
+            classify_recording_tags,
+            compute_lifecycle_status,
+            load_cached_analysis,
+        )
+        from .intelligence import analyze_recording, is_generic_timestamp_title
         from .sync import detect_transcription_mcp
         from .transcript_editor import load_recording_studio_payload
 
@@ -768,17 +839,195 @@ class HostingManager:
         payload = load_recording_studio_payload(vault, pol, recording_id)
         rec = payload.get("recording") or {}
         rid = str(rec.get("recording_id") or recording_id)
-        tx_active = self._get_active_transcription_for(rid, str(rec.get("transcript_dir") or ""))
+        tdir = str(rec.get("transcript_dir") or "")
+        tx_active = self._get_active_transcription_for(rid, tdir)
         plain_text = " ".join(str(t.get("text") or "") for t in (payload.get("turns") or []))
+
+        cached_an = load_cached_analysis(tdir)
+        if cached_an is None and payload.get("turns"):
+            try:
+                # Fast (<15ms) local extractive gist + smart title + safety flags on first open
+                cached_an = analyze_recording(
+                    vault,
+                    pol,
+                    rid,
+                    apply_smart_title_if_generic=False,
+                    prefer_local_llm=False,
+                )
+            except Exception:
+                cached_an = None
+
+        has_court = bool(payload.get("court", {}).get("has_job_court_files")) or bool(rec.get("transcription_job_dir"))
+        lifecycle = compute_lifecycle_status(
+            has_audio=bool(payload.get("has_audio")),
+            has_transcript=bool(payload.get("turns")),
+            has_court_job=has_court,
+            has_analysis=bool(cached_an),
+            active_transcription=tx_active,
+            is_analyzing=(rid in self._analyzing_ids),
+        )
         payload["transcribing"] = tx_active
+        payload["account_avatar_url"] = (
+            f"/api/v1/accounts/avatar/{urllib.parse.quote(str(rec.get('account') or ''), safe='')}"
+            if rec.get("account")
+            else ""
+        )
+        payload["lifecycle"] = lifecycle
+        payload["is_generic_title"] = is_generic_timestamp_title(str(rec.get("title") or ""))
+        payload["analysis"] = cached_an
         payload["content_tags"] = classify_recording_tags(
             rec,
             transcript_text=plain_text,
             active_transcription=tx_active,
+            cached_analysis=cached_an,
             edited=bool(payload.get("correction_count")),
         )
         payload["transcription_bridge_ready"] = bool(detect_transcription_mcp().get("installed"))
         return payload
+
+    def analyze_vault_recording(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .intelligence import analyze_recording
+
+        vault = self._vault()
+        pol = self._policy()
+        apply_title = bool(body.get("apply_smart_title_if_generic", False))
+        prefer_llm = bool(body.get("prefer_local_llm", True))
+        self._analyzing_ids.add(recording_id)
+        try:
+            analysis = analyze_recording(
+                vault,
+                pol,
+                recording_id,
+                apply_smart_title_if_generic=apply_title,
+                prefer_local_llm=prefer_llm,
+            )
+        finally:
+            self._analyzing_ids.discard(recording_id)
+        self._record_activity(
+            "analyze",
+            f"Analyzed: {analysis.get('suggested_title') or recording_id}",
+            detail=f"Engine: {analysis.get('engine', 'local')} · Sentiment: {analysis.get('sentiment', '—')}",
+            status="ok",
+        )
+        return {
+            "status": "ok",
+            "analysis": analysis,
+            "studio": self.get_vault_recording_studio(recording_id),
+        }
+
+    def rename_vault_recording(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .intelligence import rename_recording_title
+
+        new_title = str(body.get("title") or "").strip()
+        res = rename_recording_title(self._vault(), self._policy(), recording_id, new_title)
+        self._record_activity(
+            "rename",
+            f"Renamed recording: {new_title}",
+            detail=f"Previous title: {res.get('previous_title', '')}",
+            status="ok",
+        )
+        res["studio"] = self.get_vault_recording_studio(recording_id)
+        return res
+
+    def start_batch_analyze_job(self, body: dict[str, Any]) -> dict[str, Any]:
+        from .content_tags import load_cached_analysis
+        from .intelligence import analyze_recording, is_generic_timestamp_title
+        from .sync import _check_ram_headroom_and_pace
+
+        only_generic = bool(body.get("only_generic_titles", True))
+        apply_titles = bool(body.get("apply_smart_titles", True))
+        prefer_llm = bool(body.get("prefer_local_llm", False))
+        profile = str(body.get("resource_profile") or "balanced").strip().lower()
+
+        with self._batch_analyze_lock:
+            if self._batch_analyze_job and self._batch_analyze_job.get("status") == "running":
+                return {"status": "already_running", "job": dict(self._batch_analyze_job)}
+            job_id = f"analyze_{secrets.token_hex(5)}"
+            self._batch_analyze_job = {
+                "job_id": job_id,
+                "status": "running",
+                "current": 0,
+                "total": 0,
+                "retitled": 0,
+                "analyzed": 0,
+                "current_title": "",
+                "message": "Scanning vault for timestamp-only titles & unanalyzed recordings…",
+                "started_at": _utc_now_iso(),
+                "finished_at": "",
+            }
+
+        def _worker() -> None:
+            vault = self._vault()
+            pol = self._policy()
+            try:
+                all_recs = vault.list_recordings(include_deleted_remotely=True, limit=10_000, offset=0)
+                targets = []
+                for r in all_recs:
+                    gen = is_generic_timestamp_title(str(r.get("title") or ""))
+                    has_an = bool(load_cached_analysis(r.get("transcript_dir")))
+                    if (only_generic and gen) or (not only_generic and (gen or not has_an)):
+                        targets.append(r)
+
+                with self._batch_analyze_lock:
+                    if self._batch_analyze_job and self._batch_analyze_job["job_id"] == job_id:
+                        self._batch_analyze_job["total"] = len(targets)
+
+                retitled = 0
+                analyzed = 0
+                for idx, rec in enumerate(targets, start=1):
+                    rid = str(rec["recording_id"])
+                    _check_ram_headroom_and_pace(profile)
+                    with self._batch_analyze_lock:
+                        self._analyzing_ids.add(rid)
+                        if self._batch_analyze_job and self._batch_analyze_job["job_id"] == job_id:
+                            self._batch_analyze_job["current"] = idx
+                            self._batch_analyze_job["current_title"] = str(rec.get("title") or rid)
+                            self._batch_analyze_job["message"] = (
+                                f"Smart-titling & analyzing {idx}/{len(targets)}: {rec.get('title', '')}"
+                            )
+                    try:
+                        out = analyze_recording(
+                            vault,
+                            pol,
+                            rid,
+                            apply_smart_title_if_generic=apply_titles,
+                            prefer_local_llm=prefer_llm,
+                        )
+                        analyzed += 1
+                        if out.get("title_applied"):
+                            retitled += 1
+                    except Exception:
+                        pass
+                    finally:
+                        with self._batch_analyze_lock:
+                            self._analyzing_ids.discard(rid)
+                            if self._batch_analyze_job and self._batch_analyze_job["job_id"] == job_id:
+                                self._batch_analyze_job["analyzed"] = analyzed
+                                self._batch_analyze_job["retitled"] = retitled
+
+                with self._batch_analyze_lock:
+                    if self._batch_analyze_job and self._batch_analyze_job["job_id"] == job_id:
+                        self._batch_analyze_job["status"] = "completed"
+                        self._batch_analyze_job["finished_at"] = _utc_now_iso()
+                        self._batch_analyze_job["message"] = (
+                            f"Smart-Title & Gist complete: {analyzed} analyzed, {retitled} generic title(s) renamed."
+                        )
+                self._record_activity(
+                    "analyze",
+                    f"Batch Smart-Title complete ({retitled} renamed, {analyzed} analyzed)",
+                    detail="Original timestamp titles preserved in analysis.json",
+                    status="ok",
+                )
+            except Exception as exc:
+                with self._batch_analyze_lock:
+                    if self._batch_analyze_job and self._batch_analyze_job["job_id"] == job_id:
+                        self._batch_analyze_job["status"] = "failed"
+                        self._batch_analyze_job["finished_at"] = _utc_now_iso()
+                        self._batch_analyze_job["message"] = f"Batch analyze failed: {_sanitize_error_text(str(exc))}"
+
+        threading.Thread(target=_worker, daemon=True, name=f"{SERVICE_ID}-batch-analyze").start()
+        with self._batch_analyze_lock:
+            return {"status": "started", "job": dict(self._batch_analyze_job or {})}
 
     def update_vault_recording_tags(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
         vault = self._vault()
@@ -1442,6 +1691,43 @@ class HostingManager:
                 snap["account"] = _safe_account_entry(snap["account"])
             return snap
 
+    def resolve_account_avatar(self, account_key: str) -> tuple[bytes, str]:
+        """Return locally cached Google account avatar bytes (or a crisp generated SVG initials fallback)."""
+        from . import auth as auth_mod
+
+        store = self._account_store()
+        cached = auth_mod.find_cached_avatar_path(store, account_key)
+        if cached is None:
+            # Lazily cache once if this matches a connected account with saved cookies
+            raw_low = str(account_key or "").strip().lower()
+            stripped = raw_low[:-6] if raw_low.endswith("_drive") else raw_low
+            for prof in store.list_accounts():
+                alias_low = prof.alias.lower()
+                email_low = str(prof.email or "").lower()
+                local_part = email_low.split("@", 1)[0] if "@" in email_low else ""
+                if raw_low in {alias_low, email_low, local_part} or stripped in {alias_low, email_low, local_part}:
+                    cached = auth_mod.fetch_and_cache_account_avatar(store, prof)
+                    break
+        if cached is not None and cached.is_file():
+            mime = mimetypes.guess_type(str(cached))[0] or "image/jpeg"
+            return cached.read_bytes(), mime
+
+        # Deterministic crisp circular SVG initials fallback (zero external network calls)
+        clean = re.sub(r"_drive$|_gmail\.com$", "", str(account_key or "?").strip(), flags=re.I)
+        parts = [p for p in re.split(r"[^A-Za-z0-9]+", clean) if p]
+        initials = (parts[0][0] + (parts[1][0] if len(parts) > 1 else (parts[0][1] if len(parts[0]) > 1 else ""))).upper() if parts else "?"
+        palette = ("#d4a853", "#38bdf8", "#34d399", "#c084fc", "#fb923c", "#f472b6")
+        h = sum(ord(ch) for ch in clean.lower()) % len(palette)
+        ring = palette[h]
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+            f'<circle cx="32" cy="32" r="30" fill="#0f1b2e" stroke="{ring}" stroke-width="3"/>'
+            f'<text x="32" y="39" text-anchor="middle" font-family="Segoe UI,sans-serif" '
+            f'font-size="22" font-weight="700" fill="{ring}">{_html.escape(initials)}</text>'
+            f"</svg>"
+        ).encode("utf-8")
+        return svg, "image/svg+xml; charset=utf-8"
+
     def accounts_payload(self) -> dict[str, Any]:
         store = self._account_store()
         accounts = [_safe_account_entry(prof) for prof in store.list_accounts()]
@@ -2040,6 +2326,21 @@ class HostingManager:
                     self._send_json(mgr.accounts_payload(), status=200)
                     return
 
+                if path.startswith("/api/v1/accounts/avatar/"):
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    allowed, _ = self._check_access(query_token=(qs.get("token") or [""])[0])
+                    if not allowed:
+                        return
+                    acct_key = urllib.parse.unquote(path[len("/api/v1/accounts/avatar/"):]).strip("/")
+                    body_bytes, ctype = mgr.resolve_account_avatar(acct_key)
+                    self._send_bytes(
+                        200,
+                        ctype,
+                        body_bytes,
+                        extra_headers={"Cache-Control": "private, max-age=3600"},
+                    )
+                    return
+
                 if path == "/api/v1/auth/browsers":
                     allowed, _ = self._check_access()
                     if not allowed:
@@ -2336,11 +2637,28 @@ class HostingManager:
                         self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
                     return
 
+                if path == "/api/v1/vault/batch-analyze":
+                    if not is_loopback_request(self.client_address[0], self.headers):
+                        self._send_json(
+                            {"status": "error", "error": "/api/v1/vault/batch-analyze is strictly restricted to loopback."},
+                            status=403,
+                        )
+                        return
+                    try:
+                        body = self._read_json()
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": f"Invalid JSON payload: {exc}"}, status=400)
+                        return
+                    self._send_json(mgr.start_batch_analyze_job(body), status=200)
+                    return
+
                 if path.startswith("/api/v1/vault/recordings/") and (
                     path.endswith("/edit")
                     or path.endswith("/clip")
                     or path.endswith("/tags")
                     or path.endswith("/transcribe")
+                    or path.endswith("/analyze")
+                    or path.endswith("/rename")
                 ):
                     if not is_loopback_request(self.client_address[0], self.headers):
                         self._send_json(
@@ -2367,6 +2685,10 @@ class HostingManager:
                             res = mgr.clip_vault_recording(rid, body)
                         elif action_suffix == "tags":
                             res = mgr.update_vault_recording_tags(rid, body)
+                        elif action_suffix == "analyze":
+                            res = mgr.analyze_vault_recording(rid, body)
+                        elif action_suffix == "rename":
+                            res = mgr.rename_vault_recording(rid, body)
                         else:
                             res = mgr.start_transcribe_recording_job(rid, body)
                         self._send_json(res, status=200)

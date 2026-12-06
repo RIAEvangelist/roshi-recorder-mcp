@@ -1188,3 +1188,195 @@ def test_content_tags_custom_tags_live_transcribing_note_and_hourly_polls(tmp_pa
             _http_call(port, "/api/v1/watcher", method="POST", payload={"action": "stop"})
         finally:
             mgr.stop_server()
+
+
+def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path: Path) -> None:
+    from recorder_mcp.content_tags import clear_transcribing_marker, write_transcribing_marker
+    from recorder_mcp.intelligence import is_generic_timestamp_title
+    from recorder_mcp.policy import PrivacyPolicy
+    from recorder_mcp.vault import RecordingsVault
+
+    assert is_generic_timestamp_title("Dec 4 at 15:20") is True
+    assert is_generic_timestamp_title("Nov 18 at 4:54 PM") is True
+    assert is_generic_timestamp_title("PXL_20261204_152011") is True
+    assert is_generic_timestamp_title("Officer Gray — Precinct 5 Follow-up") is False
+
+    state_dir = tmp_path / "state"
+    vault_dir = tmp_path / "vault"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    pol = PrivacyPolicy(path=state_dir / "privacy_policy.json")
+    vault = RecordingsVault(vault_dir=vault_dir, policy=pol)
+
+    # Seed a connected account with a locally cached PNG avatar to verify both alias & _drive resolution
+    store = auth.AccountStore(config_dir=state_dir)
+    prof = store.upsert_account(
+        auth.AccountProfile(
+            alias="foggystarkeeper_gmail.com",
+            email="foggystarkeeper@gmail.com",
+        ),
+        make_default=True,
+    )
+    store.save_cookies(
+        prof,
+        [{"name": "SAPISID", "value": "dummy_val", "domain": ".google.com", "path": "/"}],
+    )
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 160
+    avatar_dir = state_dir / "accounts" / prof.alias
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    (avatar_dir / "avatar.png").write_bytes(fake_png)
+
+    wav1 = _write_test_wav(tmp_path / "dv_call.wav", duration_sec=2.0)
+    rec = vault.import_local_audio(
+        wav1,
+        title="Dec 4 at 15:20",
+        account="foggystarkeeper_drive",
+        transcript_text=(
+            "This is Officer Ramirez from dispatch on a recorded line. "
+            "She said he threatened me, grabbed me, and left bruises — this is domestic violence and I am scared for my safety. "
+            "We need to file the protective order motion in family court tomorrow and send the evidence exhibit to the attorney."
+        ),
+    )
+    rid = rec["recording_id"]
+
+    mgr = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    with patch.object(hosting, "register_async"):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. Dashboard HTML exposes Gist card, Smart-Title controls, inline rename, and avatar classes
+            code, html_b, _ = _http_call(port, "/")
+            html_s = html_b.decode("utf-8")
+            assert code == 200
+            assert "studio-gist-card" in html_s
+            assert "batch-smart-title-btn" in html_s
+            assert "studio-rename-form" in html_s
+            assert "studio-lifecycle-pill" in html_s
+
+            # 2. Local avatar endpoint serves cached PNG for connected alias AND owner's _drive alias,
+            #    and SVG initials fallback for unconnected accounts
+            code, av_bytes, av_hdrs = _http_call(port, "/api/v1/accounts/avatar/foggystarkeeper_gmail.com")
+            assert code == 200
+            assert av_bytes == fake_png
+            assert "image/png" in av_hdrs.get("Content-Type", "")
+
+            code, drive_av_bytes, _ = _http_call(port, "/api/v1/accounts/avatar/foggystarkeeper_drive")
+            assert code == 200
+            assert drive_av_bytes == fake_png
+
+            code, svg_bytes, svg_hdrs = _http_call(port, "/api/v1/accounts/avatar/brandon_diginow_drive")
+            assert code == 200
+            assert "image/svg+xml" in svg_hdrs.get("Content-Type", "")
+            assert b"<svg" in svg_bytes
+
+            # 3. Vault list reports generic_title_count, lifecycle, safety/emotion tags, and account_avatar_url
+            code, body, _ = _http_call(port, "/api/v1/vault/recordings")
+            assert code == 200
+            vdata = json.loads(body)
+            assert vdata["generic_title_count"] == 1
+            item = vdata["recordings"][0]
+            assert item["is_generic_title"] is True
+            assert item["lifecycle"]["id"] == "archived_draft"
+            assert item["lifecycle"]["label"] == "Downloaded · Draft"
+            assert item["account_avatar_url"] == "/api/v1/accounts/avatar/foggystarkeeper_drive"
+            tag_ids = {t["id"] for t in item["content_tags"]}
+            assert "dv_abuse" in tag_ids
+            assert "violence_threats" in tag_ids
+            assert "civic" in tag_ids
+            assert "legal" in tag_ids
+            assert "evidence_noteworthy" in tag_ids
+            assert any(tid.startswith("emotion:") for tid in tag_ids)
+
+            # 4. Opening Studio auto-generates concise Gist, Vibe, Sentiment, Action Items & Timestamped Safety Flags
+            code, sbody, _ = _http_call(port, f"/api/v1/vault/recordings/{rid}")
+            assert code == 200
+            studio = json.loads(sbody)
+            an = studio["analysis"]
+            assert an is not None
+            assert an["gist"]
+            assert an["vibe_and_feel"]
+            assert an["sentiment"]
+            assert an["suggested_title"] != "Dec 4 at 15:20"
+            assert len(an["key_points"]) >= 1
+            assert len(an["action_items"]) >= 1
+            flag_ids = {f["tag_id"] for f in an["noteworthy_flags"]}
+            assert "dv_abuse" in flag_ids
+            assert "violence_threats" in flag_ids
+            assert "civic" in flag_ids
+            assert "legal" in flag_ids
+            assert "evidence_noteworthy" in flag_ids
+            assert an["noteworthy_flags"][0]["evidence"][0]["quote"]
+
+            # 5. Live transcribing marker flips lifecycle to Transcribing…
+            write_transcribing_marker(rec["transcript_dir"], recording_id=rid, title=rec["title"], profile="dual")
+            try:
+                code, sbody2, _ = _http_call(port, f"/api/v1/vault/recordings/{rid}")
+                assert json.loads(sbody2)["lifecycle"]["id"] == "transcribing"
+            finally:
+                clear_transcribing_marker(rec["transcript_dir"])
+
+            # 6. Explicit analyze + rename endpoints update title and preserve original_title
+            code, abody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/analyze",
+                method="POST",
+                payload={"prefer_local_llm": False, "apply_smart_title_if_generic": False},
+            )
+            assert code == 200
+            assert json.loads(abody)["analysis"]["recording_id"] == rid
+
+            code, rbody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/rename",
+                method="POST",
+                payload={"title": "Officer Ramirez — Domestic Violence & Protective Order Call"},
+            )
+            assert code == 200
+            rdata = json.loads(rbody)
+            assert rdata["title"] == "Officer Ramirez — Domestic Violence & Protective Order Call"
+            assert rdata["previous_title"] == "Dec 4 at 15:20"
+            assert rdata["studio"]["is_generic_title"] is False
+            saved_an = json.loads((Path(rec["transcript_dir"]) / "analysis.json").read_text(encoding="utf-8"))
+            assert saved_an["original_title"] == "Dec 4 at 15:20"
+
+            # 7. Batch smart-title endpoint runs and completes cleanly
+            wav2 = _write_test_wav(tmp_path / "memo2.wav", duration_sec=1.5)
+            rec2 = vault.import_local_audio(
+                wav2,
+                title="Nov 18 at 4:54 PM",
+                account="foggystarkeeper_gmail.com",
+                transcript_text="Hi Doctor Patel, I need to follow up on my prescription and pharmacy billing tomorrow.",
+            )
+            code, bbody, _ = _http_call(
+                port,
+                "/api/v1/vault/batch-analyze",
+                method="POST",
+                payload={"only_generic_titles": True, "apply_smart_titles": True, "prefer_local_llm": False},
+            )
+            assert code == 200
+            assert json.loads(bbody)["status"] in ("started", "already_running")
+            for _ in range(40):
+                code, vbody, _ = _http_call(port, "/api/v1/vault/recordings")
+                vj = json.loads(vbody)
+                if vj.get("batch_analyze_job", {}).get("status") in ("completed", "failed"):
+                    break
+                time.sleep(0.05)
+            assert vj["batch_analyze_job"]["status"] == "completed"
+            assert vj["batch_analyze_job"]["retitled"] >= 1
+            rec2_after = vault.get_recording(rec2["recording_id"])
+            assert rec2_after and rec2_after["title"] != "Nov 18 at 4:54 PM"
+
+            # 8. Non-loopback mutations blocked with 403
+            mgr.enable_intranet(require_auth=True)
+            tok = mgr.load_config()["bearer_token"]
+            lan_headers = {"X-Forwarded-For": "192.168.1.99", "Authorization": f"Bearer {tok}"}
+            for ep, payload in (
+                (f"/api/v1/vault/recordings/{rid}/analyze", {"prefer_local_llm": False}),
+                (f"/api/v1/vault/recordings/{rid}/rename", {"title": "Blocked"}),
+                ("/api/v1/vault/batch-analyze", {"only_generic_titles": True}),
+            ):
+                code, _, _ = _http_call(port, ep, method="POST", payload=payload, headers=lan_headers)
+                assert code == 403
+        finally:
+            mgr.stop_server()
