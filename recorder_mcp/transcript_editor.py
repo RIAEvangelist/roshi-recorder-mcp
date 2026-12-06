@@ -717,3 +717,389 @@ def edit_and_sync_transcript(
         "job_sync": job_sync,
         "studio": load_recording_studio_payload(vault, policy, pub["recording_id"]),
     }
+
+
+_GENERIC_SPEAKER_RE = re.compile(
+    r"^(speaker(\s*\d+)?|d\d+|unknown(\s*speaker)?|caller(\s*\d+)?|participant(\s*\d+)?)$",
+    re.IGNORECASE,
+)
+_SELF_INTRO_RE = re.compile(
+    r"\b(?:this\s+is|my\s+name\s+is|i'?m)\s+"
+    r"((?:Officer|Detective|Sergeant|Sgt\.?|Lieutenant|Lt\.?|Doctor|Dr\.?|Judge|Attorney|Counselor|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z]{2,18}|[A-Z][a-z]{2,18})\b"
+)
+_DIRECT_ADDR_RE = re.compile(
+    r"(?:^|[.!?]\s+|\b(?:hey|hi|hello|okay|ok|well|listen|thank\s+you|thanks|sorry|please)\s+)"
+    r"([A-Z][a-z]{2,18})(?=[,!?]|\s+(?:can|could|will|would|did|do|are|you|please|I)\b)"
+)
+_NON_NAME_WORDS = {
+    "the", "and", "that", "this", "what", "when", "where", "there", "here", "sorry", "sure", "okay",
+    "fine", "good", "great", "right", "just", "going", "calling", "trying", "looking", "asking",
+    "talking", "saying", "working", "waiting", "getting", "having", "making", "doing", "ready",
+    "back", "here", "still", "also", "very", "much", "really", "actually", "basically", "obviously",
+    "court", "police", "office", "today", "tomorrow", "yesterday", "monday", "tuesday", "wednesday",
+    "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "june",
+    "july", "august", "september", "october", "november", "december",
+}
+
+
+def extract_confirmed_speaker_roster(turns: list[dict[str, Any]], speakers: dict[str, Any] | None = None) -> list[str]:
+    """Return distinct non-generic speaker names currently present on a recording."""
+    roster: list[str] = []
+    seen_low: set[str] = set()
+    sources: list[str] = []
+    if isinstance(speakers, dict):
+        sources.extend(str(v or "").strip() for v in speakers.values())
+    for t in turns:
+        sources.append(str(t.get("speaker") or "").strip())
+    for name in sources:
+        if not name or _GENERIC_SPEAKER_RE.match(name):
+            continue
+        low = name.lower()
+        if low not in seen_low:
+            seen_low.add(low)
+            roster.append(name)
+    return roster
+
+
+def _persist_synced_transcript(
+    vault: RecordingsVault,
+    raw: dict[str, Any],
+    transcript: dict[str, Any],
+    turns: list[dict[str, Any]],
+    speakers_map: dict[str, str],
+    *,
+    speaker_renames: dict[str, str] | None = None,
+    re_render_job: bool = True,
+) -> tuple[dict[str, Any], list[str], dict[str, Any] | None]:
+    """Write updated turns to Vault (all formats + FTS5) and linked transcription job."""
+    transcript["turns"] = turns
+    transcript["turn_count"] = len(turns)
+    transcript["text"] = "\n\n".join(f"[{t['speaker']}] {t['text']}" for t in turns)
+    transcript["plain_text"] = " ".join(t["text"] for t in turns)
+    transcript["word_count"] = len(transcript["plain_text"].split())
+
+    updated_pub = vault.upsert_recording(
+        {"recording_id": raw["recording_id"], "speakers": speakers_map},
+        account=raw["account"],
+        source=raw["source"],
+        transcript=transcript,
+    )
+
+    folder = Path(updated_pub["transcript_dir"])
+    (folder / "transcript.vtt").write_text(
+        format_transcript(transcript, "vtt", title=updated_pub["title"]), encoding="utf-8"
+    )
+    court_obj = render_court_transcript_pages(
+        turns,
+        title=updated_pub["title"],
+        created_at=updated_pub["created_at"],
+        duration_display=updated_pub["duration_display"],
+        account=updated_pub["account"],
+    )
+    (folder / "transcript_COURT.txt").write_text(court_obj["text"], encoding="utf-8")
+    (folder / "transcript_COURT.md").write_text(court_obj["markdown"], encoding="utf-8")
+
+    synced_files = [
+        "vault.db (SQLite FTS5)",
+        "transcript.json",
+        "transcript.txt",
+        "transcript.md",
+        "transcript.srt",
+        "transcript.vtt",
+        "transcript_COURT.txt",
+        "transcript_COURT.md",
+    ]
+    job_sync: dict[str, Any] | None = None
+    if raw.get("transcription_job_dir"):
+        job_sync = _sync_linked_transcription_job(
+            Path(raw["transcription_job_dir"]),
+            turns,
+            speaker_renames=speaker_renames,
+            re_render=re_render_job,
+        )
+        if job_sync.get("turns_json_updated"):
+            synced_files.append("job/turns.json")
+        if job_sync.get("speaker_map_updated"):
+            synced_files.append("job/speaker_map.json")
+        for fmt in job_sync.get("rendered_formats", []):
+            synced_files.append(f"job/output/* ({fmt.upper()})")
+    return updated_pub, synced_files, job_sync
+
+
+def reanalyze_speakers_in_transcript(
+    vault: RecordingsVault,
+    policy: PrivacyPolicy,
+    recording_id: str,
+    *,
+    re_render_job: bool = True,
+) -> dict[str, Any]:
+    """Re-analyze & reconcile speaker attribution across all turns after a speaker change.
+
+    1. Propagates any confirmed user-renamed speaker on a cluster (`cluster_id` / `speaker_id`)
+       to remaining generic turns in that same cluster.
+    2. Infers names for still-generic clusters via self-introductions ("this is ...") and
+       direct-address turn-pairing ("Hey Brandon, ..." -> replying cluster), preferring names
+       from the confirmed roster.
+    3. Unifies duplicate speaker IDs sharing the same confirmed speaker name.
+    4. Syncs all transcript versions (JSON/TXT/MD/SRT/VTT/Court PDF/DOCX + SQLite FTS5).
+    """
+    from collections import Counter
+
+    raw = vault.get_recording_raw(recording_id)
+    if not raw:
+        raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+    pub = vault.get_recording(recording_id)
+    if not pub:
+        raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+
+    policy.ensure_recording_allowed(
+        account=pub["account"],
+        recording_id=pub["recording_id"],
+        title=pub["title"],
+        labels=pub["labels"] + pub["local_tags"],
+        is_mutation=True,
+    )
+
+    transcript = _load_normalized_transcript(vault, raw)
+    turns: list[dict[str, Any]] = transcript.get("turns", [])
+    if not turns:
+        raise ValueError("This recording has no transcript turns to re-analyze.")
+
+    def _cluster_key(t: dict[str, Any]) -> str:
+        cid = str(t.get("cluster_id") or "").strip()
+        if cid:
+            return f"c:{cid}"
+        return f"s:{int(t.get('speaker_id') or 1)}"
+
+    # Step 1: Discover confirmed non-generic speaker names per cluster (user edits win)
+    cluster_named_votes: dict[str, Counter[str]] = {}
+    for t in turns:
+        ck = _cluster_key(t)
+        sp = str(t.get("speaker") or "").strip()
+        if sp and not _GENERIC_SPEAKER_RE.match(sp):
+            weight = 3 if t.get("correction_history") else 1
+            cluster_named_votes.setdefault(ck, Counter())[sp] += weight
+
+    cluster_resolved: dict[str, tuple[str, str]] = {}
+    for ck, votes in cluster_named_votes.items():
+        winner, _ = votes.most_common(1)[0]
+        cluster_resolved[ck] = (winner, "user_cluster_propagation")
+
+    # Step 2: Infer names for still-generic clusters via self-introductions & direct-address pairing
+    intro_votes: dict[str, Counter[str]] = {}
+    addr_votes: dict[str, Counter[str]] = {}
+    roster_low = {n.lower(): n for n in extract_confirmed_speaker_roster(turns, pub.get("speakers"))}
+
+    for idx, t in enumerate(turns):
+        ck = _cluster_key(t)
+        txt = str(t.get("text") or "")
+        if ck not in cluster_resolved:
+            for m in _SELF_INTRO_RE.finditer(txt):
+                cand = " ".join(m.group(1).split()).strip(".,;:")
+                if cand and cand.split()[-1].lower() not in _NON_NAME_WORDS:
+                    intro_votes.setdefault(ck, Counter())[cand] += 2
+        # Direct address on turn `idx` -> likely names the replying cluster on turn `idx + 1`
+        if idx + 1 < len(turns):
+            next_ck = _cluster_key(turns[idx + 1])
+            if next_ck != ck and next_ck not in cluster_resolved:
+                for m in _DIRECT_ADDR_RE.finditer(txt):
+                    cand = m.group(1).strip()
+                    if cand.lower() in _NON_NAME_WORDS:
+                        continue
+                    canonical = roster_low.get(cand.lower(), cand)
+                    weight = 2 if cand.lower() in roster_low else 1
+                    addr_votes.setdefault(next_ck, Counter())[canonical] += weight
+
+    used_names = {v[0].lower() for v in cluster_resolved.values()}
+    for ck, votes in intro_votes.items():
+        if ck in cluster_resolved:
+            continue
+        cand, _ = votes.most_common(1)[0]
+        if cand.lower() not in used_names:
+            cluster_resolved[ck] = (cand, "self_introduction")
+            used_names.add(cand.lower())
+
+    for ck, votes in addr_votes.items():
+        if ck in cluster_resolved:
+            continue
+        cand, cnt = votes.most_common(1)[0]
+        if cnt >= 2 and cand.lower() not in used_names:
+            cluster_resolved[ck] = (cand, "direct_address_pairing")
+            used_names.add(cand.lower())
+
+    # Step 3: Apply resolved names to generic turns and unify speaker_id by final speaker name
+    now = _utc_now_iso()
+    turns_updated = 0
+    speaker_renames: dict[str, str] = {}
+    inferences: list[dict[str, Any]] = []
+    recorded_ck: set[str] = set()
+
+    for t in turns:
+        ck = _cluster_key(t)
+        cur_sp = str(t.get("speaker") or "").strip()
+        if ck in cluster_resolved and _GENERIC_SPEAKER_RE.match(cur_sp):
+            new_sp, method = cluster_resolved[ck]
+            if new_sp != cur_sp:
+                hist = t.setdefault("correction_history", [])
+                hist.append(
+                    {
+                        "at": now,
+                        "reason": f"Speaker diarization re-analysis ({method})",
+                        "previous_speaker": cur_sp,
+                        "old_speaker": cur_sp,
+                        "new_speaker": new_sp,
+                    }
+                )
+                speaker_renames[cur_sp] = new_sp
+                t["speaker"] = new_sp
+                turns_updated += 1
+                if ck not in recorded_ck:
+                    recorded_ck.add(ck)
+                    inferences.append({"cluster": ck, "from": cur_sp, "to": new_sp, "method": method})
+
+    # Re-index speaker_id cleanly so unified speakers share one consistent ID
+    name_to_sid: dict[str, int] = {}
+    speakers_map: dict[str, str] = {}
+    for t in turns:
+        sp = str(t.get("speaker") or "Speaker 1").strip() or "Speaker 1"
+        low = sp.lower()
+        if low not in name_to_sid:
+            sid = len(name_to_sid) + 1
+            name_to_sid[low] = sid
+            speakers_map[str(sid)] = sp
+        t["speaker_id"] = name_to_sid[low]
+
+    if turns_updated > 0:
+        transcript["edited_at"] = now
+
+    updated_pub, synced_files, job_sync = _persist_synced_transcript(
+        vault,
+        raw,
+        transcript,
+        turns,
+        speakers_map,
+        speaker_renames=speaker_renames or None,
+        re_render_job=re_render_job,
+    )
+    roster = extract_confirmed_speaker_roster(turns, speakers_map)
+    return {
+        "status": "ok",
+        "recording_id": updated_pub["recording_id"],
+        "turns_updated": turns_updated,
+        "inferences": inferences,
+        "speakers": list(speakers_map.values()),
+        "confirmed_roster": roster,
+        "synced_files": synced_files,
+        "job_sync": job_sync,
+    }
+
+
+def reset_transcript_to_original(
+    vault: RecordingsVault,
+    policy: PrivacyPolicy,
+    recording_id: str,
+    *,
+    reset_title: bool = False,
+    re_render_job: bool = True,
+) -> dict[str, Any]:
+    """Revert manual transcript/speaker edits back to the untouched original source transcript."""
+    from .content_tags import ANALYSIS_FILENAME
+
+    raw = vault.get_recording_raw(recording_id)
+    if not raw:
+        raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+    pub = vault.get_recording(recording_id)
+    if not pub:
+        raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+
+    policy.ensure_recording_allowed(
+        account=pub["account"],
+        recording_id=pub["recording_id"],
+        title=pub["title"],
+        labels=pub["labels"] + pub["local_tags"],
+        is_mutation=True,
+    )
+
+    t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
+    restored_from = "raw_turn_backups"
+    restored_transcript: dict[str, Any] | None = None
+
+    # 1. Prefer untouched original Google backup if present and no court job, or revert raw_text/speaker backups
+    if t_dir and (t_dir / "google_transcript.json").is_file() and not raw.get("transcription_job_dir"):
+        try:
+            gdata = json.loads((t_dir / "google_transcript.json").read_text(encoding="utf-8"))
+            if isinstance(gdata, dict) and gdata.get("turns"):
+                restored_transcript = gdata
+                restored_from = "google_transcript.json"
+        except Exception:
+            restored_transcript = None
+
+    if restored_transcript is None:
+        current = _load_normalized_transcript(vault, raw)
+        turns = current.get("turns", [])
+        for idx, t in enumerate(turns):
+            if t.get("raw_text"):
+                t["text"] = str(t["raw_text"])
+            hist = t.get("correction_history") or []
+            if hist:
+                first_old_sp = next(
+                    (h.get("previous_speaker") or h.get("old_speaker") for h in hist if h.get("previous_speaker") or h.get("old_speaker")),
+                    None,
+                )
+                if first_old_sp:
+                    t["speaker"] = str(first_old_sp)
+            t["correction_history"] = []
+            t["edited"] = False
+            t["turn_index"] = idx
+        current["edited_at"] = ""
+        restored_transcript = current
+
+    turns = restored_transcript.get("turns", [])
+    name_to_sid: dict[str, int] = {}
+    speakers_map: dict[str, str] = {}
+    for idx, t in enumerate(turns):
+        sp = str(t.get("speaker") or f"Speaker {t.get('speaker_id') or 1}").strip() or "Speaker 1"
+        low = sp.lower()
+        if low not in name_to_sid:
+            sid = len(name_to_sid) + 1
+            name_to_sid[low] = sid
+            speakers_map[str(sid)] = sp
+        t["speaker_id"] = name_to_sid[low]
+        t["turn_index"] = idx
+        t["edited"] = False
+        t["correction_history"] = []
+    restored_transcript["edited_at"] = ""
+
+    # Optionally restore original title before clearing cached analysis.json
+    if reset_title and t_dir and (t_dir / ANALYSIS_FILENAME).is_file():
+        try:
+            adata = json.loads((t_dir / ANALYSIS_FILENAME).read_text(encoding="utf-8"))
+            orig_t = str(adata.get("original_title") or "").strip()
+            if orig_t:
+                vault.update_local_metadata(raw["recording_id"], title=orig_t)
+        except Exception:
+            pass
+
+    if t_dir and (t_dir / ANALYSIS_FILENAME).is_file():
+        try:
+            (t_dir / ANALYSIS_FILENAME).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    updated_pub, synced_files, job_sync = _persist_synced_transcript(
+        vault,
+        raw,
+        restored_transcript,
+        turns,
+        speakers_map,
+        speaker_renames=None,
+        re_render_job=re_render_job,
+    )
+    return {
+        "status": "ok",
+        "recording_id": updated_pub["recording_id"],
+        "restored_from": restored_from,
+        "reset_title": reset_title,
+        "synced_files": synced_files,
+        "job_sync": job_sync,
+    }

@@ -1077,7 +1077,8 @@ class HostingManager:
         }
 
     def start_transcribe_recording_job(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        from .content_tags import clear_transcribing_marker, write_transcribing_marker
+        from .content_tags import ANALYSIS_FILENAME, clear_transcribing_marker, write_transcribing_marker
+        from .intelligence import analyze_recording
         from .sync import detect_transcription_mcp, transcribe_vault_recording
 
         vault = self._vault()
@@ -1105,6 +1106,13 @@ class HostingManager:
         if profile not in ("fast", "dual", "court"):
             profile = "dual"
         label_style = str(body.get("label_style") or "court_standard").strip()
+        roster_raw = body.get("roster")
+        roster = [str(x).strip() for x in roster_raw if str(x).strip()] if isinstance(roster_raw, list) else None
+        reset_analysis = bool(body.get("reset_analysis", False))
+        reset_title = bool(body.get("reset_title", False))
+        stage_label = str(body.get("stage_label") or f"GPU diarization & ASR ({profile})")
+        if roster:
+            stage_label = f"GPU re-diarizing with roster ({', '.join(roster[:3])})"
 
         with self._transcribe_lock:
             existing = self._transcribe_jobs.get(rid)
@@ -1115,7 +1123,8 @@ class HostingManager:
                 "title": title,
                 "status": "running",
                 "profile": profile,
-                "stage": f"GPU diarization & ASR ({profile})",
+                "stage": stage_label,
+                "roster": roster or [],
                 "started_at": _utc_now_iso(),
                 "started_epoch": time.time(),
                 "finished_at": "",
@@ -1134,19 +1143,47 @@ class HostingManager:
             "transcribe",
             f"Transcribing: {title}",
             account=str(pub.get("account") or ""),
-            detail=f"Started local GPU transcription (profile: {profile})",
+            detail=f"Started {stage_label}",
             status="new",
         )
 
         def _worker() -> None:
             try:
+                v_local = self._vault()
+                p_local = self._policy()
+                if reset_analysis and raw.get("transcript_dir"):
+                    ap = Path(str(raw["transcript_dir"])) / ANALYSIS_FILENAME
+                    if reset_title and ap.is_file():
+                        try:
+                            adata = json.loads(ap.read_text(encoding="utf-8"))
+                            orig_t = str(adata.get("original_title") or "").strip()
+                            if orig_t:
+                                v_local.update_local_metadata(rid, title=orig_t)
+                        except Exception:
+                            pass
+                    try:
+                        ap.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
                 res = transcribe_vault_recording(
-                    self._vault(),
+                    v_local,
                     rid,
                     profile=profile,
                     label_style=label_style,
+                    roster=roster,
                     update_vault_transcript=True,
                 )
+                try:
+                    analyze_recording(
+                        v_local,
+                        p_local,
+                        rid,
+                        apply_smart_title_if_generic=bool(reset_title),
+                        prefer_local_llm=False,
+                    )
+                except Exception:
+                    pass
                 with self._transcribe_lock:
                     entry = self._transcribe_jobs.get(rid)
                     if entry:
@@ -1158,7 +1195,7 @@ class HostingManager:
                     "transcribe",
                     f"Transcription ready: {title}",
                     account=str(pub.get("account") or ""),
-                    detail="Court PDF/DOCX/MD/TXT & speaker diarization synced to vault",
+                    detail="Court PDF/DOCX/MD/TXT, speaker diarization & Gist synced to vault",
                     status="ok",
                 )
             except Exception as exc:
@@ -1182,6 +1219,137 @@ class HostingManager:
 
         threading.Thread(target=_worker, daemon=True, name=f"{SERVICE_ID}-transcribe-{rid[:8]}").start()
         return {"status": "started", "job": dict(job)}
+
+    def reanalyze_vault_speakers(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .intelligence import analyze_recording
+        from .transcript_editor import (
+            _load_normalized_transcript,
+            extract_confirmed_speaker_roster,
+            reanalyze_speakers_in_transcript,
+        )
+
+        mode = str(body.get("mode") or "fast").strip().lower()
+        vault = self._vault()
+        pol = self._policy()
+
+        if mode in ("gpu", "gpu_rediarize", "rediarize"):
+            raw = vault.get_recording_raw(recording_id)
+            if not raw:
+                raise LookupError(f"Recording {recording_id!r} not found in vault.")
+            pub = vault.get_recording(recording_id) or {}
+            transcript = _load_normalized_transcript(vault, raw)
+            roster = body.get("roster")
+            if not isinstance(roster, list) or not roster:
+                roster = extract_confirmed_speaker_roster(transcript.get("turns") or [], pub.get("speakers"))
+            job_res = self.start_transcribe_recording_job(
+                recording_id,
+                {
+                    "profile": str(body.get("profile") or "dual"),
+                    "roster": roster,
+                    "reset_analysis": False,
+                    "reset_title": False,
+                    "stage_label": f"GPU speaker re-diarization ({len(roster)} roster name(s))",
+                },
+            )
+            return {
+                "status": job_res.get("status", "started"),
+                "mode": "gpu_rediarize",
+                "roster": roster,
+                "job": job_res.get("job"),
+            }
+
+        res = reanalyze_speakers_in_transcript(
+            vault,
+            pol,
+            recording_id,
+            re_render_job=bool(body.get("re_render_linked", True)),
+        )
+        try:
+            analyze_recording(
+                vault,
+                pol,
+                recording_id,
+                apply_smart_title_if_generic=False,
+                prefer_local_llm=False,
+            )
+        except Exception:
+            pass
+        self._record_activity(
+            "speakers",
+            f"Re-analyzed speakers ({res.get('turns_updated', 0)} turn(s) updated)",
+            detail=f"Speakers: {', '.join(res.get('speakers') or [])}",
+            status="ok",
+        )
+        res["mode"] = "fast"
+        res["studio"] = self.get_vault_recording_studio(recording_id)
+        return res
+
+    def reanalyze_vault_audio(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .intelligence import analyze_recording
+        from .transcript_editor import (
+            _load_normalized_transcript,
+            extract_confirmed_speaker_roster,
+            reset_transcript_to_original,
+        )
+
+        mode = str(body.get("mode") or "gpu_fresh").strip().lower()
+        reset_title = bool(body.get("reset_title", False))
+        vault = self._vault()
+        pol = self._policy()
+
+        if mode in ("reset_original", "revert", "reset"):
+            res = reset_transcript_to_original(
+                vault,
+                pol,
+                recording_id,
+                reset_title=reset_title,
+                re_render_job=bool(body.get("re_render_linked", True)),
+            )
+            try:
+                analyze_recording(
+                    vault,
+                    pol,
+                    recording_id,
+                    apply_smart_title_if_generic=bool(reset_title),
+                    prefer_local_llm=False,
+                )
+            except Exception:
+                pass
+            self._record_activity(
+                "reanalyze",
+                "Reset edits & re-analyzed from untouched source",
+                detail=f"Restored from {res.get('restored_from', 'original')}",
+                status="ok",
+            )
+            res["mode"] = "reset_original"
+            res["studio"] = self.get_vault_recording_studio(recording_id)
+            return res
+
+        # Full fresh GPU re-analysis from original untouched audio file
+        roster: list[str] = []
+        if bool(body.get("keep_roster", False)):
+            raw = vault.get_recording_raw(recording_id)
+            if raw:
+                pub = vault.get_recording(recording_id) or {}
+                transcript = _load_normalized_transcript(vault, raw)
+                roster = extract_confirmed_speaker_roster(transcript.get("turns") or [], pub.get("speakers"))
+        job_res = self.start_transcribe_recording_job(
+            recording_id,
+            {
+                "profile": str(body.get("profile") or "dual"),
+                "roster": roster or None,
+                "reset_analysis": True,
+                "reset_title": reset_title,
+                "stage_label": f"Full fresh GPU audio re-analysis ({str(body.get('profile') or 'dual')})",
+            },
+        )
+        return {
+            "status": job_res.get("status", "started"),
+            "mode": "gpu_fresh",
+            "reset_title": reset_title,
+            "roster": roster,
+            "job": job_res.get("job"),
+        }
 
     def edit_vault_recording_transcript(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
         from .transcript_editor import edit_and_sync_transcript
@@ -2704,6 +2872,8 @@ class HostingManager:
                     or path.endswith("/transcribe")
                     or path.endswith("/analyze")
                     or path.endswith("/rename")
+                    or path.endswith("/reanalyze-speakers")
+                    or path.endswith("/reanalyze-audio")
                 ):
                     if not is_loopback_request(self.client_address[0], self.headers):
                         self._send_json(
@@ -2734,6 +2904,10 @@ class HostingManager:
                             res = mgr.analyze_vault_recording(rid, body)
                         elif action_suffix == "rename":
                             res = mgr.rename_vault_recording(rid, body)
+                        elif action_suffix == "reanalyze-speakers":
+                            res = mgr.reanalyze_vault_speakers(rid, body)
+                        elif action_suffix == "reanalyze-audio":
+                            res = mgr.reanalyze_vault_audio(rid, body)
                         else:
                             res = mgr.start_transcribe_recording_job(rid, body)
                         self._send_json(res, status=200)

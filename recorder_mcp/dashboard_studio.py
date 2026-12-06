@@ -689,6 +689,39 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     /* Inline Title Rename & Smart Title Suggestion Bar */
     .studio-title-main {
       display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      min-width: 260px; flex: 1 1 320px;
+    }
+    .speaker-reanalyze-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 18px;
+      border-bottom: 1px solid rgba(56, 189, 248, 0.36);
+      background: linear-gradient(90deg, rgba(56, 189, 248, 0.13), rgba(212, 168, 83, 0.12));
+      font-size: 0.80rem;
+      color: #e0f2fe;
+    }
+    .speaker-reanalyze-bar.visible { display: flex; }
+    .reanalyze-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 12px;
+    }
+    .reanalyze-card {
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: rgba(8, 16, 28, 0.72);
+      border: 1px solid var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .reanalyze-card h4 {
+      margin: 0;
+      font-size: 0.84rem;
+      color: var(--gold);
     }
     .inline-rename-form {
       display: none; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px;
@@ -1485,7 +1518,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div id="studio-active" style="display:none;">
             <div class="studio-head">
               <div class="studio-title-row">
-                <div class="studio-title-main" style="min-width:0; flex:1;">
+                <div class="studio-title-main">
                   <img id="studio-account-avatar" class="acct-avatar-sm" alt="" style="display:none;">
                   <h2 id="studio-rec-title" class="studio-title">—</h2>
                   <span id="studio-lifecycle-pill" class="lc-pill lc-draft" style="display:none;"></span>
@@ -1498,7 +1531,6 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                     <option value="fast">GPU: Fast</option>
                   </select>
                   <button type="button" id="studio-transcribe-btn" class="cyan sm" onclick="triggerStudioTranscribe()">Transcribe (GPU)</button>
-                  <span id="studio-edit-status" class="muted" style="font-size:0.78rem;"></span>
                 </div>
               </div>
               <form id="studio-rename-form" class="inline-rename-form" onsubmit="submitInlineRename(event)">
@@ -1594,6 +1626,21 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div class="row" style="gap:6px;">
                 <button type="button" class="cyan sm" onclick="toggleDrawer('find-replace-drawer')">Find &amp; Replace</button>
                 <button type="button" class="sm" onclick="toggleDrawer('rename-speaker-drawer')">Rename Speaker</button>
+                <button type="button" id="btn-reanalyze-speakers" class="sm" onclick="reanalyzeStudioSpeakers('fast')" title="Propagate speaker edits & re-infer speaker names across all turns">✦ Re-Analyze Speakers</button>
+                <button type="button" id="btn-reanalyze-audio" class="ghost sm" onclick="toggleDrawer('reanalyze-audio-drawer')" title="Discard unwanted edits or run a full fresh audio re-analysis from scratch">↺ Re-Analyze Audio</button>
+              </div>
+            </div>
+
+            <!-- Contextual Prompt After Speaker Changes -->
+            <div id="speaker-reanalyze-bar" class="speaker-reanalyze-bar" role="status" aria-live="polite">
+              <div style="min-width:0; flex:1;">
+                <strong style="color:var(--gold);">Speaker updated:</strong>
+                Re-analyze diarization across all turns using your updated speaker name(s)?
+              </div>
+              <div class="row" style="gap:6px;">
+                <button type="button" class="primary xs" onclick="reanalyzeStudioSpeakers('fast')">✦ Re-Analyze Speakers (Fast)</button>
+                <button type="button" id="btn-gpu-rediarize-roster" class="cyan xs" onclick="reanalyzeStudioSpeakers('gpu_rediarize')">⟳ Re-Diarize with Roster (GPU)</button>
+                <button type="button" class="ghost xs" onclick="hideSpeakerReanalyzeBar()">✕</button>
               </div>
             </div>
 
@@ -1632,9 +1679,51 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <input id="rs-to" type="text" placeholder="e.g. Judge Martinez or Brandon">
                 </div>
                 <button type="button" class="primary sm" onclick="submitRenameSpeaker()">Rename &amp; Sync All Versions</button>
+                <button type="button" class="cyan sm" onclick="reanalyzeStudioSpeakers('gpu_rediarize')" title="Re-run local GPU Nemotron diarization seeded with your current speaker names">⟳ Re-Diarize with Roster (GPU)</button>
                 <button type="button" class="ghost sm" onclick="toggleDrawer('rename-speaker-drawer')">Close</button>
               </div>
-              <div class="muted" style="font-size:0.75rem; margin-top:6px;">Non-destructively updates speaker labels across every transcript version and linked court deliverables.</div>
+              <div class="muted" style="font-size:0.75rem; margin-top:6px;">Non-destructively updates speaker labels across every transcript version and linked court deliverables. After renaming, you can re-analyze speaker clusters or re-diarize the audio on GPU with your updated roster.</div>
+            </div>
+
+            <!-- Full Audio Re-Analyze / Reset Unwanted Modifications Drawer -->
+            <div id="reanalyze-audio-drawer" class="tool-drawer">
+              <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+                <strong style="color:var(--gold); font-size:0.88rem;">↺ Re-Analyze Audio or Revert Modifications</strong>
+                <button type="button" class="ghost xs" onclick="toggleDrawer('reanalyze-audio-drawer')">Close ✕</button>
+              </div>
+              <div class="reanalyze-grid">
+                <div class="reanalyze-card">
+                  <h4>1. Full Fresh GPU Re-Analyze (From Untouched Audio)</h4>
+                  <div class="muted" style="font-size:0.76rem;">Runs brand-new local GPU diarization, multi-pass ASR, Court PDF/DOCX rendering, and Gist/Forensics analysis directly from your original SHA-256 audio file.</div>
+                  <div class="row" style="gap:8px;">
+                    <select id="reanalyze-gpu-profile" style="padding:5px 8px; font-size:0.78rem;">
+                      <option value="dual" selected>GPU: Dual (Recommended)</option>
+                      <option value="court">GPU: Court Max</option>
+                      <option value="fast">GPU: Fast</option>
+                    </select>
+                    <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer;">
+                      <input type="checkbox" id="reanalyze-keep-roster" style="accent-color:var(--cyan);"> Keep speaker names as roster
+                    </label>
+                  </div>
+                  <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer;">
+                    <input type="checkbox" id="reanalyze-reset-title-gpu" style="accent-color:var(--gold);"> Also reset &amp; regenerate Smart Title
+                  </label>
+                  <div>
+                    <button type="button" id="btn-gpu-fresh-reanalyze" class="primary sm" onclick="triggerAudioReanalyze('gpu_fresh')">⟳ Start Full Fresh GPU Re-Analysis</button>
+                  </div>
+                </div>
+                <div class="reanalyze-card">
+                  <h4>2. Revert Manual Edits to Original Source (Instant)</h4>
+                  <div class="muted" style="font-size:0.76rem;">Discards manual turn/speaker edits back to the untouched original source transcript, re-syncs all exports + FTS5, and refreshes the Gist &amp; tags immediately.</div>
+                  <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer;">
+                    <input type="checkbox" id="reanalyze-reset-title-instant" style="accent-color:var(--gold);"> Also reset &amp; regenerate Smart Title
+                  </label>
+                  <div>
+                    <button type="button" class="danger sm" onclick="triggerAudioReanalyze('reset_original')">↺ Revert Edits &amp; Re-Analyze Now</button>
+                  </div>
+                </div>
+              </div>
+              <div class="muted" style="font-size:0.73rem; margin-top:8px;">Chain-of-custody protected: your original SHA-256 audio file and <code>google_transcript.json</code> backup are never deleted.</div>
             </div>
 
             <div id="tx-sync-toast" class="toast" style="padding:0 18px;"></div>
@@ -2453,6 +2542,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!silent) {
         editingTurnIndex = null;
         showStudioAddTagForm = false;
+        hideSpeakerReanalyzeBar();
         clearHighlightSelection();
         showToast('', false);
         showTxToast('', false);
@@ -2815,13 +2905,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
 
       const origTitle = studio.analysis && studio.analysis.original_title ? String(studio.analysis.original_title).trim() : '';
+      const editNote = studio.edited_at
+        ? ('Edited ' + formatTimestamp(studio.edited_at) + ' (' + (studio.correction_count || 0) + ' edit(s))')
+        : '';
       const metaParts = [
         'Account: ' + (rec.account || 'local'),
         'Date: ' + (rec.created_at ? formatTimestamp(rec.created_at) : '—'),
         'Duration: ' + fmtTime(rec.duration_seconds || 0),
         'Turns: ' + (studio.turn_count || 0),
         rec.audio_sha256 ? ('SHA-256: ' + String(rec.audio_sha256).slice(0, 12) + '…') : '',
-        (origTitle && origTitle !== String(rec.title || '').trim()) ? ('Original: ' + origTitle) : ''
+        (origTitle && origTitle !== String(rec.title || '').trim()) ? ('Original: ' + origTitle) : '',
+        editNote
       ].filter(Boolean);
       document.getElementById('studio-rec-meta').innerHTML = metaParts.map((p) => '<span>' + escapeHtml(p) + '</span>').join('');
 
@@ -2843,12 +2937,12 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         loadVaultList();
       }
 
-      const editStatus = document.getElementById('studio-edit-status');
-      if (studio.edited_at) {
-        editStatus.textContent = 'Edited ' + formatTimestamp(studio.edited_at) + ' (' + (studio.correction_count || 0) + ' edit(s))';
-      } else {
-        editStatus.textContent = '';
-      }
+      // Sync GPU availability on Re-Analyze / Re-Diarize buttons
+      const gpuReady = !!(studio.has_audio && studio.transcription_bridge_ready && !studio.transcribing);
+      const gpuFreshBtn = document.getElementById('btn-gpu-fresh-reanalyze');
+      if (gpuFreshBtn) gpuFreshBtn.disabled = !gpuReady;
+      const gpuRosterBtn = document.getElementById('btn-gpu-rediarize-roster');
+      if (gpuRosterBtn) gpuRosterBtn.disabled = !gpuReady;
 
       // Gist, Sentiment, Vibe & Safety/Forensics Summary Card
       renderGistCard(studio);
@@ -2952,12 +3046,111 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function toggleDrawer(id) {
-      ['find-replace-drawer', 'rename-speaker-drawer'].forEach((other) => {
+      ['find-replace-drawer', 'rename-speaker-drawer', 'reanalyze-audio-drawer'].forEach((other) => {
         const el = document.getElementById(other);
         if (!el) return;
         if (other === id) el.classList.toggle('open');
         else el.classList.remove('open');
       });
+    }
+
+    function showSpeakerReanalyzeBar() {
+      const bar = document.getElementById('speaker-reanalyze-bar');
+      if (bar) bar.classList.add('visible');
+    }
+
+    function hideSpeakerReanalyzeBar() {
+      const bar = document.getElementById('speaker-reanalyze-bar');
+      if (bar) bar.classList.remove('visible');
+    }
+
+    async function reanalyzeStudioSpeakers(mode) {
+      if (!selectedRecordingId) return;
+      const isGpu = mode === 'gpu_rediarize';
+      const profile = document.getElementById('studio-tx-profile')?.value || 'dual';
+      setLoading(true, isGpu ? 'Starting GPU speaker re-diarization with your updated roster…' : 'Re-analyzing speaker clusters & syncing all transcript versions…');
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/reanalyze-speakers', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ mode: isGpu ? 'gpu_rediarize' : 'fast', profile, re_render_linked: true }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showTxToast(data.error || 'Speaker re-analysis failed.', true);
+          return;
+        }
+        hideSpeakerReanalyzeBar();
+        if (isGpu) {
+          const rStr = Array.isArray(data.roster) && data.roster.length ? (' with roster: ' + data.roster.join(', ')) : '';
+          showTxToast('Local GPU speaker re-diarization started' + rStr + ' — turns, Court PDF/DOCX & Gist will refresh automatically.', false);
+          loadVaultList();
+          selectRecording(selectedRecordingId, true);
+        } else {
+          if (data.studio) renderStudio(data.studio);
+          const cnt = Number(data.turns_updated || 0);
+          showTxToast(
+            cnt > 0
+              ? ('Speaker diarization re-analyzed: updated ' + cnt + ' turn(s), synced all transcript versions & refreshed Gist.')
+              : 'Speaker clusters verified and Gist/exports synchronized (all turns already matched confirmed speaker labels).',
+            false
+          );
+          loadVaultList();
+        }
+      } catch (err) {
+        showTxToast('Speaker re-analysis error: ' + err, true);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function triggerAudioReanalyze(mode) {
+      if (!selectedRecordingId) return;
+      const isGpu = mode === 'gpu_fresh';
+      const profile = document.getElementById('reanalyze-gpu-profile')?.value || 'dual';
+      const keepRoster = !!document.getElementById('reanalyze-keep-roster')?.checked;
+      const resetTitle = isGpu
+        ? !!document.getElementById('reanalyze-reset-title-gpu')?.checked
+        : !!document.getElementById('reanalyze-reset-title-instant')?.checked;
+      setLoading(
+        true,
+        isGpu
+          ? 'Launching full fresh GPU re-analysis from original untouched audio…'
+          : 'Reverting manual edits to untouched original source & re-analyzing…'
+      );
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/reanalyze-audio', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            mode: isGpu ? 'gpu_fresh' : 'reset_original',
+            profile,
+            keep_roster: keepRoster,
+            reset_title: resetTitle,
+            re_render_linked: true,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showTxToast(data.error || 'Audio re-analysis failed.', true);
+          return;
+        }
+        toggleDrawer('reanalyze-audio-drawer');
+        hideSpeakerReanalyzeBar();
+        if (isGpu) {
+          showTxToast('Full fresh GPU audio re-analysis started (' + profile + ') from untouched SHA-256 audio — transcripts & Gist will refresh automatically.', false);
+          loadVaultList();
+          selectRecording(selectedRecordingId, true);
+        } else {
+          if (data.studio) renderStudio(data.studio);
+          showTxToast('Reverted manual edits to original source (' + (data.restored_from || 'original') + '), synced all exports & regenerated Gist.', false);
+          loadVaultList();
+        }
+      } catch (err) {
+        showTxToast('Audio re-analysis error: ' + err, true);
+      } finally {
+        setLoading(false);
+      }
     }
 
     function speakerColorClass(name, speakers) {
@@ -3487,10 +3680,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const spInp = document.getElementById('edit-turn-speaker-' + turnIdx);
       const ta = document.getElementById('edit-turn-text-' + turnIdx);
       if (!ta) return;
-      await postTranscriptEdit({
-        turn_edits: [{ turn_index: turnIdx, speaker: spInp ? spInp.value.trim() : undefined, text: ta.value }],
+      const oldSp = currentStudio && currentStudio.turns && currentStudio.turns[turnIdx]
+        ? String(currentStudio.turns[turnIdx].speaker || '').trim()
+        : '';
+      const newSp = spInp ? spInp.value.trim() : oldSp;
+      const ok = await postTranscriptEdit({
+        turn_edits: [{ turn_index: turnIdx, speaker: spInp ? newSp : undefined, text: ta.value }],
         re_render_linked: true,
       });
+      if (ok && newSp && newSp !== oldSp) {
+        showSpeakerReanalyzeBar();
+      }
     }
 
     async function submitFindReplace() {
@@ -3525,6 +3725,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (ok) {
         document.getElementById('rs-to').value = '';
         toggleDrawer('rename-speaker-drawer');
+        showSpeakerReanalyzeBar();
       }
     }
 

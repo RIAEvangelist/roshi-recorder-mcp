@@ -1386,3 +1386,161 @@ def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path:
                 assert code == 403
         finally:
             mgr.stop_server()
+
+
+def test_speaker_reanalyze_and_full_audio_reanalyze_reset(tmp_path: Path) -> None:
+    from recorder_mcp.policy import PrivacyPolicy
+    from recorder_mcp.vault import RecordingsVault
+
+    state_dir = tmp_path / "state"
+    vault_dir = tmp_path / "vault"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    pol = PrivacyPolicy(path=state_dir / "privacy_policy.json")
+    vault = RecordingsVault(vault_dir=vault_dir, policy=pol)
+
+    wav1 = _write_test_wav(tmp_path / "multi_speaker.wav", duration_sec=3.0)
+    transcript = {
+        "source_engine": "google_recorder",
+        "languages": ["en-US"],
+        "word_count": 32,
+        "turn_count": 4,
+        "turns": [
+            {"turn_index": 0, "speaker_id": 1, "cluster_id": "D1", "speaker": "Speaker 1", "start_ms": 0, "end_ms": 900, "start_display": "00:00", "end_display": "00:00", "text": "Hello, I am calling about the custody order."},
+            {"turn_index": 1, "speaker_id": 2, "cluster_id": "D2", "speaker": "Speaker 2", "start_ms": 950, "end_ms": 1800, "start_display": "00:00", "end_display": "00:01", "text": "Hi, this is Officer Ramirez from dispatch."},
+            {"turn_index": 2, "speaker_id": 1, "cluster_id": "D1", "speaker": "Speaker 1", "start_ms": 1850, "end_ms": 2400, "start_display": "00:01", "end_display": "00:02", "text": "Thank you for taking my report today."},
+            {"turn_index": 3, "speaker_id": 2, "cluster_id": "D2", "speaker": "Speaker 2", "start_ms": 2450, "end_ms": 3000, "start_display": "00:02", "end_display": "00:03", "text": "I will send you the report number shortly."},
+        ],
+        "words": [],
+        "text": "Hello",
+        "plain_text": "Hello, I am calling about the custody order. Hi, this is Officer Ramirez from dispatch.",
+    }
+    rec = vault.upsert_recording(
+        {
+            "recording_id": "spk-reanalyze-01",
+            "title": "Dispatch Call",
+            "created_at": "2026-12-06T01:00:00Z",
+            "duration_seconds": 3.0,
+            "speakers": {"1": "Speaker 1", "2": "Speaker 2"},
+        },
+        account="flashevangelist",
+        source="google_recorder",
+        audio_path=wav1,
+        transcript=transcript,
+    )
+    rid = rec["recording_id"]
+
+    captured_gpu_calls: list[dict] = []
+
+    def _fake_transcribe(vault_arg, rec_id, **kw):
+        captured_gpu_calls.append({"recording_id": rec_id, **kw})
+        return {"status": "transcribed", "job_dir": str(tmp_path / "fake_job")}
+
+    mgr = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    with (
+        patch.object(hosting, "register_async"),
+        patch("recorder_mcp.sync.detect_transcription_mcp", return_value={"installed": True, "command": ["fake"]}),
+        patch("recorder_mcp.sync.transcribe_vault_recording", side_effect=_fake_transcribe),
+    ):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. Dashboard exposes contextual speaker re-analyze bar & Re-Analyze Audio drawer
+            code, html_b, _ = _http_call(port, "/")
+            html_s = html_b.decode("utf-8")
+            assert code == 200
+            assert "speaker-reanalyze-bar" in html_s
+            assert "reanalyze-audio-drawer" in html_s
+            assert "btn-reanalyze-speakers" in html_s
+            assert "btn-reanalyze-audio" in html_s
+
+            # 2. User edits turn 0 speaker (Speaker 1 -> Brandon) & text
+            code, body, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/edit",
+                method="POST",
+                payload={"turn_edits": [{"turn_index": 0, "speaker": "Brandon", "text": "MODIFIED TEXT HERE"}]},
+            )
+            assert code == 200
+            turns_after_edit = json.loads(body)["studio"]["turns"]
+            assert turns_after_edit[0]["speaker"] == "Brandon"
+            assert turns_after_edit[2]["speaker"] == "Speaker 1"
+
+            # 3. Fast speaker re-analysis propagates Brandon to turn 2 (same cluster D1) AND infers Officer Ramirez on D2!
+            code, rbody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/reanalyze-speakers",
+                method="POST",
+                payload={"mode": "fast"},
+            )
+            assert code == 200
+            rdata = json.loads(rbody)
+            assert rdata["turns_updated"] >= 3
+            re_turns = rdata["studio"]["turns"]
+            assert re_turns[0]["speaker"] == "Brandon"
+            assert re_turns[2]["speaker"] == "Brandon"
+            assert re_turns[1]["speaker"] == "Officer Ramirez"
+            assert re_turns[3]["speaker"] == "Officer Ramirez"
+
+            # 4. GPU speaker re-diarization passes the confirmed speaker roster to roshi-transcription-mcp
+            code, gbody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/reanalyze-speakers",
+                method="POST",
+                payload={"mode": "gpu_rediarize", "profile": "court"},
+            )
+            assert code == 200
+            gdata = json.loads(gbody)
+            assert gdata["mode"] == "gpu_rediarize"
+            assert "Brandon" in gdata["roster"]
+            assert "Officer Ramirez" in gdata["roster"]
+            for _ in range(30):
+                if captured_gpu_calls:
+                    break
+                time.sleep(0.05)
+            assert captured_gpu_calls and "Brandon" in (captured_gpu_calls[-1].get("roster") or [])
+
+            # 5. Instant Reset to Original reverts manual text AND speaker edits cleanly!
+            code, rst_body, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/reanalyze-audio",
+                method="POST",
+                payload={"mode": "reset_original", "reset_title": False},
+            )
+            assert code == 200
+            rst_turns = json.loads(rst_body)["studio"]["turns"]
+            assert rst_turns[0]["text"] == "Hello, I am calling about the custody order."
+            assert rst_turns[0]["speaker"] == "Speaker 1"
+            assert rst_turns[1]["speaker"] == "Speaker 2"
+            assert json.loads(rst_body)["studio"]["correction_count"] == 0
+
+            # 6. Full Fresh GPU Re-Analysis launches cleanly with blank-slate roster
+            prev_len = len(captured_gpu_calls)
+            code, fbody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/reanalyze-audio",
+                method="POST",
+                payload={"mode": "gpu_fresh", "profile": "dual", "keep_roster": False, "reset_title": True},
+            )
+            assert code == 200
+            assert json.loads(fbody)["mode"] == "gpu_fresh"
+            for _ in range(30):
+                if len(captured_gpu_calls) > prev_len:
+                    break
+                time.sleep(0.05)
+            assert len(captured_gpu_calls) > prev_len
+            assert captured_gpu_calls[-1].get("roster") is None
+
+            # 7. Non-loopback mutations blocked with 403
+            mgr.enable_intranet(require_auth=True)
+            tok = mgr.load_config()["bearer_token"]
+            lan_headers = {"X-Forwarded-For": "192.168.1.99", "Authorization": f"Bearer {tok}"}
+            for ep, payload in (
+                (f"/api/v1/vault/recordings/{rid}/reanalyze-speakers", {"mode": "fast"}),
+                (f"/api/v1/vault/recordings/{rid}/reanalyze-audio", {"mode": "reset_original"}),
+            ):
+                code, _, _ = _http_call(port, ep, method="POST", payload=payload, headers=lan_headers)
+                assert code == 403
+        finally:
+            mgr.stop_server()
