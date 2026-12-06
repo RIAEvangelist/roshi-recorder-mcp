@@ -477,10 +477,55 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       display: grid;
       grid-template-columns: 350px minmax(0, 1fr);
       gap: 16px;
-      align-items: start;
+      align-items: stretch;
     }
     @media (max-width: 980px) {
       .studio-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Desktop Full-Viewport Matched Split-Pane (Zero Outer Page Scroll, Equal Column Heights) */
+    @media (min-width: 981px) {
+      body.vault-workspace-mode {
+        height: 100dvh;
+        overflow: hidden;
+      }
+      body.vault-workspace-mode .wrap {
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        padding: 14px 20px 14px;
+        overflow: hidden;
+      }
+      body.vault-workspace-mode .topbar,
+      body.vault-workspace-mode .tabs-bar,
+      body.vault-workspace-mode .mokugyo-loader,
+      body.vault-workspace-mode .sync-banner,
+      body.vault-workspace-mode .global-tx-banner,
+      body.vault-workspace-mode .auth-gate {
+        flex-shrink: 0;
+      }
+      body.vault-workspace-mode #panel-vault {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      body.vault-workspace-mode .studio-grid {
+        flex: 1;
+        min-height: 0;
+        align-items: stretch;
+      }
+      body.vault-workspace-mode .explorer,
+      body.vault-workspace-mode .studio-pane {
+        height: 100%;
+        max-height: none;
+        min-height: 0;
+      }
+      body.vault-workspace-mode #studio-active {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+      }
     }
 
     /* Left Vault Explorer */
@@ -490,8 +535,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       border-radius: 15px;
       display: flex;
       flex-direction: column;
-      max-height: calc(100vh - 155px);
-      min-height: 520px;
+      min-height: 420px;
       overflow: hidden;
     }
     .explorer-head {
@@ -895,7 +939,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       border-radius: 15px;
       display: flex;
       flex-direction: column;
-      min-height: 520px;
+      min-height: 420px;
       overflow: hidden;
     }
     .studio-empty {
@@ -1043,12 +1087,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 0.73rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 
-    /* Transcript Body (Diarization + Court Views) */
+    /* Transcript Body (Diarization + Court Views — scrolls cleanly with parent #studio-active, zero double-scroll) */
     .tx-body {
       padding: 16px 18px 28px;
-      max-height: calc(100vh - 380px);
-      min-height: 320px;
-      overflow-y: auto;
       user-select: text;
     }
     .turn-card {
@@ -1360,7 +1401,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   </style>
 </head>
-<body>
+<body class="vault-workspace-mode">
   <div class="wrap">
     <header class="topbar">
       <div class="brand">
@@ -2184,6 +2225,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
         if (panel) panel.hidden = !active;
       });
+      document.body.classList.toggle('vault-workspace-mode', key === 'vault');
       if (key === 'accounts') {
         refreshAccounts();
         refreshWatcherOverview();
@@ -2540,6 +2582,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     async function selectRecording(rid, silent) {
       selectedRecordingId = rid;
       if (!silent) {
+        const sc = document.getElementById('studio-active');
+        if (sc) sc.scrollTop = 0;
         editingTurnIndex = null;
         showStudioAddTagForm = false;
         hideSpeakerReanalyzeBar();
@@ -2904,7 +2948,6 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
       }
 
-      const origTitle = studio.analysis && studio.analysis.original_title ? String(studio.analysis.original_title).trim() : '';
       const editNote = studio.edited_at
         ? ('Edited ' + formatTimestamp(studio.edited_at) + ' (' + (studio.correction_count || 0) + ' edit(s))')
         : '';
@@ -2914,7 +2957,6 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         'Duration: ' + fmtTime(rec.duration_seconds || 0),
         'Turns: ' + (studio.turn_count || 0),
         rec.audio_sha256 ? ('SHA-256: ' + String(rec.audio_sha256).slice(0, 12) + '…') : '',
-        (origTitle && origTitle !== String(rec.title || '').trim()) ? ('Original: ' + origTitle) : '',
         editNote
       ].filter(Boolean);
       document.getElementById('studio-rec-meta').innerHTML = metaParts.map((p) => '<span>' + escapeHtml(p) + '</span>').join('');
@@ -3460,9 +3502,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const els = body.querySelectorAll('.turn-card[data-turn-idx="' + activeIdx + '"], .court-line[data-turn-idx="' + activeIdx + '"]');
         els.forEach((el) => el.classList.add('playing'));
         if (document.getElementById('follow-turn-cb')?.checked && els.length && !audioEl.paused) {
+          const scrollParent = document.getElementById('studio-active') || body;
           const rect = els[0].getBoundingClientRect();
-          const bRect = body.getBoundingClientRect();
-          if (rect.top < bRect.top + 10 || rect.bottom > bRect.bottom - 10) {
+          const bRect = scrollParent.getBoundingClientRect();
+          if (rect.top < bRect.top + 90 || rect.bottom > bRect.bottom - 14) {
             els[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }
         }

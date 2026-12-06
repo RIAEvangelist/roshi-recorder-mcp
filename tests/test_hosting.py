@@ -1192,14 +1192,21 @@ def test_content_tags_custom_tags_live_transcribing_note_and_hourly_polls(tmp_pa
 
 def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path: Path) -> None:
     from recorder_mcp.content_tags import clear_transcribing_marker, write_transcribing_marker
-    from recorder_mcp.intelligence import is_generic_timestamp_title
+    from recorder_mcp.intelligence import is_generic_timestamp_title, strip_title_date_noise, title_has_date_noise
     from recorder_mcp.policy import PrivacyPolicy
     from recorder_mcp.vault import RecordingsVault
 
     assert is_generic_timestamp_title("Dec 4 at 15:20") is True
     assert is_generic_timestamp_title("Nov 18 at 4:54 PM") is True
+    assert is_generic_timestamp_title("Friday at 1:59 PM") is True
+    assert is_generic_timestamp_title("VoiceMail_2024-12-05_10-37-05.amr") is True
     assert is_generic_timestamp_title("PXL_20261204_152011") is True
     assert is_generic_timestamp_title("Officer Gray — Precinct 5 Follow-up") is False
+    assert strip_title_date_noise("Boots - Friday at 2:00 PM") == "Boots"
+    assert strip_title_date_noise("Copy of Copy of 26-05-08 George and Teruko at 5:03 PM CST") == "George and Teruko"
+    assert strip_title_date_noise("Betsy Eyring - Mar 11 at 12:03 PM") == "Betsy Eyring"
+    assert title_has_date_noise("Boots - Friday at 2:00 PM") is True
+    assert title_has_date_noise("Officer Gray — Precinct 5 Follow-up") is False
 
     state_dir = tmp_path / "state"
     vault_dir = tmp_path / "vault"

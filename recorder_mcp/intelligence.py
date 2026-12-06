@@ -31,11 +31,35 @@ from .vault import RecordingsVault
 # Generic timestamp/filename titles where time is already displayed in metadata
 _GENERIC_TITLE_PATTERNS = [
     re.compile(r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2}\s+at\s+\d{1,2}:\d{2}(\s*(am|pm))?$", re.IGNORECASE),
+    re.compile(r"^(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+\d{1,2}:\d{2}(\s*(am|pm))?$", re.IGNORECASE),
     re.compile(r"^\d{2,4}[-_/]\d{2}[-_/]\d{2}([\s_-]+\d{1,2}[:._-]\d{2}([:._-]\d{2})?)?$", re.IGNORECASE),
-    re.compile(r"^(pxl|img|vid|aud|rec|recording|audio|voice|memo)[-_ ]?\d[\w.-]*$", re.IGNORECASE),
+    re.compile(r"^(pxl|img|vid|aud|rec|recording|audio|voice|memo|voicemail|voice\s*mail)[-_ ]?\d[\w.-]*$", re.IGNORECASE),
+    re.compile(r"^[a-z]{2,18}voicemail[-_ ]?\d[\w.-]*$", re.IGNORECASE),
     re.compile(r"^\+?\d{7,15}(_\d{8,14})?(_\d+)?(\.\w+)?$", re.IGNORECASE),
-    re.compile(r"^(untitled|new recording|recording \d+)$", re.IGNORECASE),
+    re.compile(r"^(untitled|new recording|recording \d+|voicemail|voice mail)$", re.IGNORECASE),
     re.compile(r"^\d{4}-\d{2}-\d{2}\s+pxl_\d+[\w.-]*$", re.IGNORECASE),
+]
+
+# Patterns for date/time/extension noise embedded inside otherwise meaningful titles
+_EMBEDDED_DATE_NOISE_PATTERNS = [
+    # "Copy of Copy of ..."
+    re.compile(r"^(?:copy\s+of\s+)+", re.IGNORECASE),
+    # Trailing " - Apr 11 at 9:50 AM", " Apr 2 at 1:02 PM", " - Friday at 2:00 PM", " Saturday at 7:28 AM"
+    re.compile(
+        r"[\s\-–—]+(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\.?\s+\d{1,2}"
+        r"|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))"
+        r"\s+at\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm))?(?:\s*[A-Z]{2,4})?\s*$",
+        re.IGNORECASE,
+    ),
+    # Trailing " at 5:03 PM CST"
+    re.compile(r"[\s\-–—]+at\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm))?(?:\s*[A-Z]{2,4})?\s*$", re.IGNORECASE),
+    # Leading "26-05-08 " or "2024-12-05 " or "2024_12_05_10-37-05 "
+    re.compile(r"^(?:\d{2,4}[-_]\d{2}[-_]\d{2})(?:[\s_-]+\d{1,2}[-_:]\d{2}(?:[-_:]\d{2})?)?[\s\-–—_]+", re.IGNORECASE),
+    # Embedded/trailing "_2024-12-16_18-40-17" or "_20251125_175603"
+    re.compile(r"[\s_-]*\d{4}[-_]\d{2}[-_]\d{2}(?:[\s_-]+\d{2}[-_:]\d{2}(?:[-_:]\d{2})?)?", re.IGNORECASE),
+    re.compile(r"[\s_-]*\d{8}[_-]\d{6}", re.IGNORECASE),
+    # Audio filename extensions at end
+    re.compile(r"\.(?:amr|m4a|mp3|wav|ogg|opus|aac|flac|webm|mp4)$", re.IGNORECASE),
 ]
 
 _STOPWORDS = {
@@ -50,8 +74,11 @@ _STOPWORDS = {
     "very", "much", "also", "even", "only", "still", "back", "down", "make", "made", "take", "took",
     "give", "gave", "want", "need", "look", "come", "came", "good", "time", "today", "tomorrow",
     "yesterday", "hello", "hey", "hi", "bye", "thanks", "thank", "please", "sorry", "sure", "uh",
-    "um", "uhh", "hmm", "mm", "mhm", "speaker", "unknown", "audio", "recording", "thing", "things",
-    "gonna", "wanna", "gotta", "kinda", "sorta", "people", "person", "stuff", "kind", "literally",
+    "um", "uhh", "hmm", "mm", "mhm", "speaker", "unknown", "unidentified", "audio", "recording",
+    "thing", "things", "gonna", "wanna", "gotta", "kinda", "sorta", "people", "person", "stuff",
+    "kind", "literally", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october",
+    "november", "december",
 }
 
 _ACTION_RE = re.compile(
@@ -137,14 +164,39 @@ def _utc_now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def strip_title_date_noise(title: str) -> str:
+    """Strip embedded date/day/time/extension noise while preserving meaningful title text."""
+    s = " ".join(str(title or "").strip().split())
+    for pat in _EMBEDDED_DATE_NOISE_PATTERNS:
+        s = pat.sub("", s)
+    # Split camelCase like "SandraVoiceMail" -> "Sandra Voicemail"
+    s = re.sub(r"([a-z])VoiceMail\b", r"\1 Voicemail", s)
+    s = s.replace("_", " ")
+    s = re.sub(r"\s+", " ", s).strip(" -–—_.:,")
+    return s
+
+
+def title_has_date_noise(title: str) -> bool:
+    """Return True if title is generic OR contains date/time/extension noise that should be cleaned."""
+    clean = " ".join(str(title or "").strip().split())
+    if is_generic_timestamp_title(clean):
+        return True
+    stripped = strip_title_date_noise(clean)
+    return bool(stripped != clean and len(stripped) >= 2)
+
+
 def is_generic_timestamp_title(title: str) -> bool:
-    """Return True if `title` is just a timestamp, phone filename, or generic placeholder."""
+    """Return True if `title` is just a timestamp, phone/voicemail filename, or generic placeholder."""
     clean = " ".join(str(title or "").strip().split())
     if not clean or len(clean) <= 3:
         return True
     for pat in _GENERIC_TITLE_PATTERNS:
         if pat.match(clean):
             return True
+    # Also check if stripping date/time/extension leaves nothing meaningful
+    stripped = strip_title_date_noise(clean)
+    if not stripped or len(stripped) <= 2 or stripped.lower() in ("voicemail", "voice mail", "recording", "audio", "memo", "pxl"):
+        return True
     return False
 
 
@@ -244,7 +296,10 @@ def _try_local_llm_analysis(
 
 def _extract_named_participants(turns: list[dict[str, Any]], speakers: dict[str, Any]) -> list[str]:
     names: list[str] = []
-    generic_re = re.compile(r"^(speaker(\s*\d+)?|d\d+|unknown|caller)$", re.IGNORECASE)
+    generic_re = re.compile(
+        r"^(speaker(\s*\d+)?|d\d+|unknown(\s*speaker)?|unidentified(\s*speaker)?|caller(\s*\d+)?)$",
+        re.IGNORECASE,
+    )
     for sp in (speakers.values() if isinstance(speakers, dict) else []):
         s = str(sp or "").strip()
         if s and not generic_re.match(s) and s not in names:
@@ -381,11 +436,18 @@ def _heuristic_analyze(
     top_safety = [f["label"] for f in noteworthy_flags if f["severity"] == "high"]
     keywords = _extract_top_keywords(full_text, limit=4)
 
-    if not is_generic_timestamp_title(title):
-        suggested_title = title.strip()
+    cleaned_existing = strip_title_date_noise(title)
+    is_voicemail_prefix = bool(re.search(r"\bvoicemail\b", cleaned_existing, re.IGNORECASE))
+    if not is_generic_timestamp_title(title) and not is_voicemail_prefix:
+        # Preserve the meaningful title text, with any date/time/extension noise stripped cleanly!
+        suggested_title = cleaned_existing or title.strip()
     else:
         lead = ""
-        if top_safety:
+        if is_voicemail_prefix:
+            # e.g. "Sandra Voicemail" or "Voicemail"
+            vm_person = re.sub(r"\bvoicemail\b", "", cleaned_existing, flags=re.IGNORECASE).strip()
+            lead = f"{vm_person} Voicemail" if vm_person else "Voicemail"
+        elif top_safety:
             lead = top_safety[0].split(" / ")[0]
         elif topics:
             lead = topics[0].split(" / ")[0]
@@ -404,7 +466,7 @@ def _heuristic_analyze(
         if detail_parts:
             suggested_title = f"{lead}: {' — '.join(detail_parts)}"
         elif word_count == 0:
-            suggested_title = f"{lead} ({dur_str} — No Speech Detected)"
+            suggested_title = f"{lead} (No Speech Detected)"
         else:
             first_clean = re.sub(r"\s+", " ", full_text).strip().split()[:7]
             suggested_title = f"{lead}: {' '.join(first_clean).rstrip('.,;:')}"
@@ -561,7 +623,7 @@ def analyze_recording(
     prev_title_applied = bool(prev_an.get("title_applied", False))
     original_title = str(prev_an.get("original_title") or pub["title"])
     current_title = pub["title"]
-    is_generic = is_generic_timestamp_title(current_title)
+    is_generic = title_has_date_noise(current_title)
 
     # Once the user modifies a title, keep it exactly as they set it forever
     if user_modified_title:

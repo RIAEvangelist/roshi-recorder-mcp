@@ -657,7 +657,7 @@ class HostingManager:
             compute_lifecycle_status,
             load_cached_analysis,
         )
-        from .intelligence import is_generic_timestamp_title
+        from .intelligence import title_has_date_noise
 
         vault = self._vault()
         stats = vault.stats()
@@ -719,7 +719,7 @@ class HostingManager:
             tx_active = self._get_active_transcription_for(rid, tdir_p)
             cached_an = load_cached_analysis(tdir_p)
             title_str = str(it.get("title") or "")
-            is_gen_title = is_generic_timestamp_title(title_str) and not bool(
+            is_gen_title = title_has_date_noise(title_str) and not bool(
                 (cached_an or {}).get("user_modified_title") or (cached_an or {}).get("title_applied")
             )
             if is_gen_title:
@@ -833,7 +833,7 @@ class HostingManager:
             compute_lifecycle_status,
             load_cached_analysis,
         )
-        from .intelligence import analyze_recording, is_generic_timestamp_title
+        from .intelligence import analyze_recording, title_has_date_noise
         from .sync import detect_transcription_mcp
         from .transcript_editor import load_recording_studio_payload
 
@@ -855,7 +855,7 @@ class HostingManager:
                 or (
                     not cached_an.get("user_modified_title")
                     and not cached_an.get("title_applied")
-                    and is_generic_timestamp_title(str(rec.get("title") or ""))
+                    and title_has_date_noise(str(rec.get("title") or ""))
                 )
             )
         )
@@ -893,7 +893,7 @@ class HostingManager:
             else ""
         )
         payload["lifecycle"] = lifecycle
-        payload["is_generic_title"] = is_generic_timestamp_title(str(rec.get("title") or ""))
+        payload["is_generic_title"] = title_has_date_noise(str(rec.get("title") or ""))
         payload["title_just_applied"] = title_just_applied
         payload["analysis"] = cached_an
         payload["content_tags"] = classify_recording_tags(
@@ -952,7 +952,7 @@ class HostingManager:
 
     def start_batch_analyze_job(self, body: dict[str, Any]) -> dict[str, Any]:
         from .content_tags import load_cached_analysis
-        from .intelligence import analyze_recording, is_generic_timestamp_title
+        from .intelligence import analyze_recording, title_has_date_noise
         from .sync import _check_ram_headroom_and_pace
 
         only_generic = bool(body.get("only_generic_titles", True))
@@ -987,7 +987,7 @@ class HostingManager:
                     an_prev = load_cached_analysis(r.get("transcript_dir"))
                     if an_prev and (an_prev.get("user_modified_title") or an_prev.get("title_applied")):
                         continue
-                    gen = is_generic_timestamp_title(str(r.get("title") or ""))
+                    gen = title_has_date_noise(str(r.get("title") or ""))
                     has_an = bool(an_prev)
                     if (only_generic and gen) or (not only_generic and (gen or not has_an)):
                         targets.append(r)
