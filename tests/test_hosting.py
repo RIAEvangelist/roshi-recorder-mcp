@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -12,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from recorder_mcp import cli, hosting, server as srv
+from recorder_mcp import auth, cli, hosting, server as srv
 
 
 def _http_call(
@@ -330,3 +332,300 @@ def test_serve_mcp_http_uses_streamable_http(tmp_path: Path) -> None:
         )
         assert mock_reg.called
         assert hosting.load_hosting_config(tmp_path)["bearer_token"].startswith("rsh_")
+
+
+def test_accounts_api_crud_loopback_guard_and_zero_cookie_leakage(tmp_path: Path) -> None:
+    store = auth.AccountStore(config_dir=tmp_path)
+    p1 = store.upsert_account(
+        auth.AccountProfile(
+            alias="personal",
+            email="personal@example.com",
+            authuser=0,
+            labels=["home"],
+            last_verified_at="2026-01-10T12:00:00Z",
+            last_sync_at="2026-01-10T12:05:00Z",
+        ),
+        make_default=True,
+    )
+    Path(p1.profile_dir).mkdir(parents=True, exist_ok=True)
+    secret_sapisid = "SAPISID_SUPER_SECRET_VALUE_987654"
+    secret_1p = "ONEP_SUPER_SECRET_VALUE_111222"
+    store.save_cookies(
+        p1,
+        [
+            {"name": "SAPISID", "value": secret_sapisid, "domain": ".google.com", "path": "/"},
+            {"name": "__Secure-1PAPISID", "value": secret_1p, "domain": ".google.com", "path": "/"},
+        ],
+    )
+
+    p2 = store.upsert_account(
+        auth.AccountProfile(
+            alias="work",
+            email="work@example.com",
+            authuser=1,
+            labels=["office"],
+            last_verified_at="2026-01-11T09:30:00Z",
+        ),
+        make_default=False,
+    )
+    store.save_cookies(
+        p2,
+        [{"name": "SAPISID", "value": "WORK_SECRET_COOKIE_555", "domain": ".google.com", "path": "/"}],
+    )
+
+    # Dummy local vault audio file outside accounts/ that must NEVER be deleted on remove
+    vault_audio = tmp_path / "vault_audio" / "meeting.m4a"
+    vault_audio.parent.mkdir(parents=True, exist_ok=True)
+    vault_audio.write_bytes(b"fake-m4a-audio")
+
+    mgr = hosting.HostingManager(state_dir=tmp_path, status_provider=_fake_summary)
+    with patch.object(hosting, "register_async"):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. Dashboard HTML includes Accounts card, + Add Account modal, Mokugyo loader, zero 127.0.0.1:8786
+            code, html_bytes, _ = _http_call(port, "/")
+            html_str = html_bytes.decode("utf-8")
+            assert code == 200
+            assert "Connected Google Recorder Accounts" in html_str
+            assert "+ Add Account" in html_str
+            assert "Connect Google Recorder Account" in html_str
+            assert "Make Default" in html_str
+            assert "+ Label" in html_str
+            assert "Silent Refresh" in html_str
+            assert "Remove" in html_str
+            assert "/assets/mokugyo.png" in html_str
+            assert "http://127.0.0.1:8786" not in html_str
+            assert "http://localhost:8786" not in html_str
+
+            # 2. GET /api/v1/accounts returns safe metadata and zero cookie secrets
+            code, body, _ = _http_call(port, "/api/v1/accounts")
+            assert code == 200
+            raw_text = body.decode("utf-8")
+            assert secret_sapisid not in raw_text
+            assert secret_1p not in raw_text
+            assert "WORK_SECRET_COOKIE_555" not in raw_text
+            assert "http://127.0.0.1:8786" not in raw_text
+
+            data = json.loads(raw_text)
+            assert data["status"] == "ok"
+            assert data["default_account"] == "personal"
+            assert data["active_job"] is None
+            assert data["dashboard_url"] == "https://roshi.recorder.local/"
+            by_alias = {a["alias"]: a for a in data["accounts"]}
+            assert set(by_alias.keys()) == {"personal", "work"}
+            assert by_alias["personal"]["email"] == "personal@example.com"
+            assert by_alias["personal"]["is_default"] is True
+            assert by_alias["personal"]["has_browser_profile"] is True
+            assert by_alias["personal"]["labels"] == ["home"]
+            assert by_alias["personal"]["last_verified_at"] == "2026-01-10T12:00:00Z"
+            assert by_alias["personal"]["last_sync_at"] == "2026-01-10T12:05:00Z"
+            assert by_alias["work"]["is_default"] is False
+            assert by_alias["work"]["has_browser_profile"] is False
+
+            # 3. Enable Intranet mode and verify loopback-only 403 guard even with valid Bearer token
+            en = mgr.enable_intranet(require_auth=True)
+            assert en["mode"] == "intranet"
+            tok = mgr.load_config()["bearer_token"]
+            lan_headers = {"X-Forwarded-For": "192.168.1.99", "Authorization": f"Bearer {tok}"}
+
+            # GET /api/v1/accounts requires Bearer auth on LAN
+            code, _, _ = _http_call(port, "/api/v1/accounts", headers={"X-Forwarded-For": "192.168.1.99"})
+            assert code == 401
+            code, lan_body, _ = _http_call(port, "/api/v1/accounts", headers=lan_headers)
+            assert code == 200
+            assert secret_sapisid not in lan_body.decode("utf-8")
+
+            # Mutating/browser endpoints strictly forbidden (403) from non-loopback even with valid Bearer token
+            for ep, payload in (
+                ("/api/v1/accounts/connect", {"alias": "remote", "label": "lan", "make_default": False}),
+                ("/api/v1/accounts/refresh", {"account": "personal"}),
+                ("/api/v1/accounts/action", {"action": "set_default", "account": "work"}),
+            ):
+                code, _, _ = _http_call(port, ep, method="POST", payload=payload, headers=lan_headers)
+                assert code == 403, f"Expected 403 for non-loopback POST {ep}"
+
+            # 4. Loopback POST /api/v1/accounts/action: set_default, add_label, remove_label, remove
+            code, body, _ = _http_call(
+                port, "/api/v1/accounts/action", method="POST", payload={"action": "set_default", "account": "work"}
+            )
+            assert code == 200
+            res = json.loads(body)
+            assert res["default_account"] == "work"
+            assert res["account"]["is_default"] is True
+
+            code, body, _ = _http_call(
+                port,
+                "/api/v1/accounts/action",
+                method="POST",
+                payload={"action": "add_label", "account": "work", "label": "legal"},
+            )
+            assert code == 200
+            assert "legal" in json.loads(body)["account"]["labels"]
+
+            code, body, _ = _http_call(
+                port,
+                "/api/v1/accounts/action",
+                method="POST",
+                payload={"action": "remove_label", "account": "work", "label": "office"},
+            )
+            assert code == 200
+            assert json.loads(body)["account"]["labels"] == ["legal"]
+
+            code, body, _ = _http_call(
+                port,
+                "/api/v1/accounts/action",
+                method="POST",
+                payload={"action": "remove", "account": "work"},
+            )
+            assert code == 200
+            rem = json.loads(body)
+            assert rem["vault_preserved"] is True
+            assert rem["default_account"] == "personal"
+            assert [a["alias"] for a in rem["accounts"]] == ["personal"]
+            assert vault_audio.is_file()
+
+            # Error handling on invalid action / missing account
+            code, _, _ = _http_call(
+                port, "/api/v1/accounts/action", method="POST", payload={"action": "bogus", "account": "personal"}
+            )
+            assert code == 400
+            code, _, _ = _http_call(
+                port, "/api/v1/accounts/action", method="POST", payload={"action": "set_default", "account": "missing"}
+            )
+            assert code == 404
+        finally:
+            mgr.stop_server()
+
+
+def test_accounts_background_connect_and_silent_refresh_jobs(tmp_path: Path) -> None:
+    gate = threading.Event()
+    calls: list[dict] = []
+
+    def _fake_browser_login(store: auth.AccountStore, *, alias=None, authuser=0, headless=False, timeout_seconds=180):
+        calls.append({"alias": alias, "authuser": authuser, "headless": headless})
+        if not headless:
+            gate.wait(timeout=5.0)
+        final_alias = alias or "work"
+        prof = auth.AccountProfile(
+            alias=final_alias,
+            email=f"{final_alias}@example.com",
+            authuser=authuser,
+            last_verified_at="2026-02-02T15:00:00Z" if headless else "2026-02-01T10:00:00Z",
+        )
+        prof = store.upsert_account(prof, make_default=False)
+        Path(prof.profile_dir).mkdir(parents=True, exist_ok=True)
+        store.save_cookies(
+            prof,
+            [{"name": "SAPISID", "value": "BG_SECRET_COOKIE_XYZ", "domain": ".google.com", "path": "/"}],
+        )
+        return {"status": "connected", "account": prof.safe_dict()}
+
+    def _poll_until_done(port: int, job_id: str, timeout: float = 5.0) -> dict:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            code, body, _ = _http_call(port, "/api/v1/accounts")
+            assert code == 200
+            raw = body.decode("utf-8")
+            assert "BG_SECRET_COOKIE_XYZ" not in raw
+            payload = json.loads(raw)
+            job = payload.get("active_job")
+            if job and job.get("job_id") == job_id and job.get("status") in ("completed", "failed"):
+                return payload
+            time.sleep(0.03)
+        raise AssertionError(f"Job {job_id} did not finish within {timeout}s")
+
+    mgr = hosting.HostingManager(state_dir=tmp_path, status_provider=_fake_summary)
+    with (
+        patch.object(hosting, "register_async"),
+        patch.object(auth, "browser_login_and_capture", side_effect=_fake_browser_login),
+    ):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. Start interactive connect job (headless=False) with label & make_default
+            code, body, _ = _http_call(
+                port,
+                "/api/v1/accounts/connect",
+                method="POST",
+                payload={"alias": "work", "label": "work", "make_default": True, "authuser": 0},
+            )
+            assert code == 200
+            started = json.loads(body)
+            assert started["status"] == "started"
+            assert started["alias"] == "work"
+            assert started["job_id"]
+
+            # Inspect running job before releasing gate
+            code, mid_body, _ = _http_call(port, "/api/v1/accounts")
+            assert code == 200
+            mid_data = json.loads(mid_body)
+            assert mid_data["active_job"]["job_id"] == started["job_id"]
+            assert mid_data["active_job"]["status"] == "running"
+            assert mid_data["active_job"]["kind"] == "connect"
+
+            # Release gate and wait for completion
+            gate.set()
+            done = _poll_until_done(port, started["job_id"])
+            assert done["active_job"]["status"] == "completed"
+            assert done["default_account"] == "work"
+            assert len(done["accounts"]) == 1
+            acct = done["accounts"][0]
+            assert acct["alias"] == "work"
+            assert acct["email"] == "work@example.com"
+            assert acct["labels"] == ["work"]
+            assert acct["is_default"] is True
+            assert acct["has_browser_profile"] is True
+            assert calls[-1] == {"alias": "work", "authuser": 0, "headless": False}
+
+            # 2. Start silent headless refresh job (headless=True)
+            code, body, _ = _http_call(
+                port,
+                "/api/v1/accounts/refresh",
+                method="POST",
+                payload={"account": "work"},
+            )
+            assert code == 200
+            ref_started = json.loads(body)
+            assert ref_started["status"] == "started"
+            assert ref_started["alias"] == "work"
+
+            ref_done = _poll_until_done(port, ref_started["job_id"])
+            assert ref_done["active_job"]["status"] == "completed"
+            assert ref_done["active_job"]["kind"] == "refresh"
+            assert ref_done["accounts"][0]["last_verified_at"] == "2026-02-02T15:00:00Z"
+            assert calls[-1] == {"alias": "work", "authuser": 0, "headless": True}
+
+            # 3. Unknown account refresh returns 404
+            code, _, _ = _http_call(
+                port,
+                "/api/v1/accounts/refresh",
+                method="POST",
+                payload={"account": "does_not_exist"},
+            )
+            assert code == 404
+
+            # 4. Failed refresh redacts any accidental cookie-like tokens in error strings
+            with patch.object(
+                auth,
+                "browser_login_and_capture",
+                side_effect=RuntimeError("Auth error with SAPISID=SHOULD_NEVER_LEAK_42 in trace"),
+            ):
+                code, body, _ = _http_call(
+                    port,
+                    "/api/v1/accounts/refresh",
+                    method="POST",
+                    payload={"account": "work"},
+                )
+                assert code == 200
+                fail_id = json.loads(body)["job_id"]
+                fail_done = _poll_until_done(port, fail_id)
+                assert fail_done["active_job"]["status"] == "failed"
+                assert "SHOULD_NEVER_LEAK_42" not in json.dumps(fail_done)
+                assert "[REDACTED]" in fail_done["active_job"]["error"]
+        finally:
+            mgr.stop_server()

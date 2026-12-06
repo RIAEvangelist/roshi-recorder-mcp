@@ -26,6 +26,7 @@ import ipaddress
 import json
 import mimetypes
 import os
+import re
 import secrets
 import signal
 import socket
@@ -74,6 +75,43 @@ _RFC1918_NETWORKS = (
     ipaddress.IPv4Network("172.16.0.0/12"),
     ipaddress.IPv4Network("192.168.0.0/16"),
 )
+
+_COOKIE_SECRET_RE = re.compile(
+    r"(?i)(SAPISIDHASH\s+\S+|SAPISID1PHASH\s+\S+|SAPISID3PHASH\s+\S+|"
+    r"(?:__Secure-[13]PAPISID|SAPISID|SID|HSID|SSID|APISID|OSID)\s*=\s*[^;\s,'\"]+)"
+)
+
+
+def _sanitize_error_text(msg: str) -> str:
+    """Strip any accidental Google session cookie or SAPISIDHASH tokens from error strings."""
+    return _COOKIE_SECRET_RE.sub("[REDACTED]", str(msg or "").strip())
+
+
+def _safe_account_entry(prof_or_dict: Any) -> dict[str, Any]:
+    """Serialize an AccountProfile or dict to strictly safe, secret-free metadata."""
+    if hasattr(prof_or_dict, "safe_dict") and callable(prof_or_dict.safe_dict):
+        raw = prof_or_dict.safe_dict()
+    elif isinstance(prof_or_dict, dict):
+        raw = prof_or_dict
+    else:
+        raw = {}
+    labels_raw = raw.get("labels")
+    labels = [str(x).strip() for x in labels_raw if str(x).strip()] if isinstance(labels_raw, (list, tuple)) else []
+    try:
+        authuser = int(raw.get("authuser", 0) or 0)
+    except (TypeError, ValueError):
+        authuser = 0
+    return {
+        "alias": str(raw.get("alias") or ""),
+        "email": str(raw.get("email") or ""),
+        "authuser": authuser,
+        "labels": labels,
+        "is_default": bool(raw.get("is_default", False)),
+        "has_cookies": bool(raw.get("has_cookies", False)),
+        "has_browser_profile": bool(raw.get("has_browser_profile", False)),
+        "last_verified_at": str(raw.get("last_verified_at") or ""),
+        "last_sync_at": str(raw.get("last_sync_at") or ""),
+    }
 
 
 def _utc_now_iso() -> str:
@@ -314,7 +352,7 @@ def bind_host_for_mode(mode: str) -> str:
     return "0.0.0.0" if mode == "intranet" else "127.0.0.1"
 
 
-def default_recorder_summary() -> dict[str, Any]:
+def default_recorder_summary(state_dir: Path | str | None = None) -> dict[str, Any]:
     """Collect a safe, secret-free runtime summary for Roshi's Recorder MCP."""
     summary: dict[str, Any] = {
         "accounts_count": 0,
@@ -335,7 +373,7 @@ def default_recorder_summary() -> dict[str, Any]:
         from .watcher import RecorderWatchEngine
 
         pol = PrivacyPolicy()
-        st = AccountStore()
+        st = AccountStore(config_dir=state_dir) if state_dir is not None else AccountStore()
         accts = st.list_accounts()
         summary["accounts_count"] = len(accts)
         summary["default_account"] = st.get_default_alias()
@@ -515,7 +553,101 @@ def render_dashboard_html() -> str:
       background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(14,116,144,0.32));
       border-color: var(--border-cyan); color: #e0f2fe;
     }}
+    button.danger {{
+      background: rgba(248, 113, 113, 0.12);
+      border-color: rgba(248, 113, 113, 0.38); color: #fecaca;
+    }}
+    button.danger:hover {{ background: rgba(248, 113, 113, 0.22); border-color: var(--danger); }}
     button.sm {{ padding: 6px 10px; font-size: 0.78rem; }}
+    button:disabled {{ opacity: 0.55; cursor: not-allowed; }}
+
+    /* Multi-Account Manager Card */
+    .accounts-list {{ display: flex; flex-direction: column; gap: 10px; }}
+    .account-row {{
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 14px 16px; border-radius: 13px;
+      background: var(--surface-2); border: 1px solid rgba(56, 189, 248, 0.18);
+    }}
+    .account-row.is-default {{
+      border-color: rgba(212, 168, 83, 0.5);
+      box-shadow: 0 0 0 1px rgba(212, 168, 83, 0.14);
+    }}
+    .acct-main {{ display: flex; flex-direction: column; gap: 5px; min-width: 240px; flex: 1; }}
+    .acct-title {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }}
+    .acct-alias {{ font-weight: 700; font-size: 0.98rem; color: #fff; }}
+    .acct-email {{ font-size: 0.85rem; color: var(--cyan); font-family: var(--mono); }}
+    .acct-meta {{ font-size: 0.78rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }}
+    .badge-default {{
+      display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+      font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+      background: var(--gold-soft); color: var(--gold); border: 1px solid rgba(212, 168, 83, 0.55);
+    }}
+    .badge-profile {{
+      display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.68rem; font-weight: 600;
+      background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.35);
+    }}
+    .acct-labels {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }}
+    .label-pill {{
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 600; background: var(--cyan-soft); color: #bae6fd;
+      border: 1px solid var(--border-cyan);
+    }}
+    .label-pill button {{
+      border: none; background: transparent; color: #bae6fd; padding: 0 2px;
+      font-size: 0.82rem; line-height: 1; cursor: pointer;
+    }}
+    .label-pill button:hover {{ color: #fff; background: transparent; border: none; }}
+    .acct-actions {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }}
+    .inline-label-form {{
+      display: inline-flex; align-items: center; gap: 5px;
+    }}
+    .inline-label-form input {{
+      width: 120px; padding: 5px 8px; border-radius: 8px; font-size: 0.78rem;
+      border: 1px solid var(--border-cyan); background: #070e19; color: #fff;
+    }}
+    .accounts-empty {{
+      padding: 18px 16px; border-radius: 12px; background: rgba(7, 14, 25, 0.65);
+      border: 1px dashed var(--border); text-align: center;
+    }}
+
+    /* Connect Google Recorder Account Modal */
+    .modal-backdrop {{
+      display: none; position: fixed; inset: 0; z-index: 120;
+      background: rgba(4, 9, 18, 0.84); backdrop-filter: blur(8px);
+      align-items: center; justify-content: center; padding: 18px; overflow-y: auto;
+    }}
+    .modal-backdrop.open {{ display: flex; }}
+    .modal-card {{
+      width: 100%; max-width: 580px; border-radius: 18px; padding: 22px 24px;
+      background: linear-gradient(180deg, #101f36 0%, #0b1526 100%);
+      border: 1px solid rgba(212, 168, 83, 0.45);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+    }}
+    .modal-head {{ display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }}
+    .modal-head img {{ width: 50px; height: 50px; object-fit: contain; flex-shrink: 0; }}
+    .modal-head h2 {{ margin: 0; font-size: 1.18rem; color: var(--gold); }}
+    .modal-head p {{ margin: 3px 0 0; font-size: 0.84rem; color: var(--muted); }}
+    .modal-note {{
+      background: rgba(6, 13, 24, 0.78); border: 1px solid var(--border-cyan);
+      border-radius: 12px; padding: 11px 13px; font-size: 0.82rem; line-height: 1.5;
+      color: var(--muted); margin-bottom: 14px;
+    }}
+    .modal-note strong {{ color: var(--text); }}
+    .modal-note code {{ color: var(--gold); font-family: var(--mono); font-size: 0.78rem; }}
+    .form-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }}
+    .form-field {{ display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }}
+    .form-field label {{ font-size: 0.78rem; font-weight: 600; color: var(--gold); }}
+    .form-field input {{
+      padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
+      background: #070e19; color: #fff; font-size: 0.88rem;
+    }}
+    .form-field input:focus {{ outline: none; border-color: var(--cyan); }}
+    .check-row {{
+      display: flex; align-items: center; gap: 8px; margin: 6px 0 10px;
+      font-size: 0.85rem; color: var(--muted); cursor: pointer;
+    }}
+    .modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 14px; }}
 
     .url-list {{ list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 8px; }}
     .url-item {{
@@ -564,6 +696,11 @@ def render_dashboard_html() -> str:
       transform-origin: 82% 82%;
       animation: malletTap 1.1s ease-in-out infinite;
     }}
+    .mokugyo-ripple {{
+      position: absolute; top: 6px; left: 10px; width: 24px; height: 24px; border-radius: 50%;
+      border: 1.5px solid var(--gold); opacity: 0; animation: mokugyoRipple 1.1s ease-out infinite;
+    }}
+    .mokugyo-ripple.r2 {{ border-color: var(--cyan); animation-delay: 0.14s; }}
     @keyframes malletTap {{
       0%, 100% {{ transform: rotate(16deg); }}
       45% {{ transform: rotate(-16deg); }}
@@ -572,6 +709,11 @@ def render_dashboard_html() -> str:
     @keyframes mokugyoPulse {{
       0%, 42%, 100% {{ transform: scale(1); filter: drop-shadow(0 0 0 rgba(212,168,83,0)); }}
       48% {{ transform: scale(1.05, 0.96); filter: drop-shadow(0 0 8px rgba(56,189,248,0.55)); }}
+    }}
+    @keyframes mokugyoRipple {{
+      0%, 38% {{ transform: scale(0.4); opacity: 0; }}
+      45% {{ opacity: 0.85; }}
+      100% {{ transform: scale(1.85); opacity: 0; }}
     }}
   </style>
 </head>
@@ -607,6 +749,29 @@ def render_dashboard_html() -> str:
         <input id="lan-token-input" type="password" placeholder="rsh_..." autocomplete="off">
         <button type="button" class="primary" onclick="saveLanToken()">Unlock Dashboard</button>
       </div>
+    </div>
+
+    <div class="card" id="accounts-card" style="margin-bottom:18px;">
+      <h2>
+        <span>Connected Google Recorder Accounts</span>
+        <button type="button" class="primary sm" id="add-account-btn" onclick="openConnectModal()">+ Add Account</button>
+      </h2>
+      <p class="muted" style="margin:0 0 12px;">
+        Manage multiple Google Recorder accounts directly from your desktop app. Each account keeps its own isolated persistent Chrome/Edge profile so multiple accounts stay signed in simultaneously with silent headless auto-refresh.
+      </p>
+      <div id="accounts-job-loader" class="mokugyo-loader" aria-live="polite" style="margin-bottom:12px;">
+        <div class="mokugyo-stage">
+          <div class="mokugyo-ripple"></div>
+          <div class="mokugyo-ripple r2"></div>
+          <img class="mokugyo-body" src="/assets/mokugyo.png" alt="">
+          <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="">
+        </div>
+        <div class="muted" id="accounts-job-text">Connecting Google Recorder account…</div>
+      </div>
+      <div id="accounts-list" class="accounts-list">
+        <div class="muted">Loading connected accounts…</div>
+      </div>
+      <div id="accounts-toast" class="toast"></div>
     </div>
 
     <div class="grid">
@@ -668,8 +833,57 @@ def render_dashboard_html() -> str:
     </div>
   </div>
 
+  <div id="connect-account-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="connect-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <img src="/assets/logo.png" alt="{title_esc}" onerror="this.style.display='none'">
+        <div>
+          <h2 id="connect-modal-title">Connect Google Recorder Account</h2>
+          <p>Sign in once via your isolated local Chrome/Edge profile.</p>
+        </div>
+      </div>
+      <div class="modal-note">
+        <strong>Isolated Multi-Account Profiles:</strong> Each account uses its own isolated persistent Chrome/Edge profile under <code>~/.roshi-recorder-mcp/accounts/&lt;alias&gt;/browser_profile/</code> so multiple Google accounts stay signed in simultaneously with silent headless auto-refresh. Session cookies remain strictly local and are never exposed to AI models.
+      </div>
+      <form id="connect-account-form" onsubmit="submitConnectAccount(event)">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="acct-alias-input">Account Alias</label>
+            <input id="acct-alias-input" type="text" placeholder="e.g. personal or work" autocomplete="off">
+          </div>
+          <div class="form-field">
+            <label for="acct-label-input">Optional Label</label>
+            <input id="acct-label-input" type="text" placeholder="e.g. personal / work" autocomplete="off">
+          </div>
+        </div>
+        <label class="check-row">
+          <input id="acct-default-checkbox" type="checkbox">
+          <span>Make this the <strong>default</strong> Google Recorder account</span>
+        </label>
+        <div id="connect-modal-loader" class="mokugyo-loader" aria-live="polite" style="margin-top:10px; margin-bottom:0;">
+          <div class="mokugyo-stage">
+            <div class="mokugyo-ripple"></div>
+            <div class="mokugyo-ripple r2"></div>
+            <img class="mokugyo-body" src="/assets/mokugyo.png" alt="">
+            <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="">
+          </div>
+          <div class="muted" id="connect-modal-loader-text">Waiting for interactive Google Recorder sign-in…</div>
+        </div>
+        <div id="connect-modal-status" class="toast"></div>
+        <div class="modal-actions">
+          <button type="button" id="connect-cancel-btn" onclick="closeConnectModal()">Cancel</button>
+          <button type="submit" id="connect-submit-btn" class="primary">Launch Browser Sign-In</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script>
     let currentState = null;
+    let accountPollTimer = null;
+    let trackedJobId = null;
+    let trackedJobStatus = null;
+    let labelInputAlias = null;
 
     function getStoredToken() {{
       try {{ return sessionStorage.getItem('roshi_recorder_token') || ''; }} catch {{ return ''; }}
@@ -774,10 +988,353 @@ def render_dashboard_html() -> str:
         const data = await resp.json();
         document.getElementById('auth-gate').style.display = 'none';
         renderState(data);
+        refreshAccounts();
       }} catch (err) {{
         showToast('Could not reach hosting API: ' + err, true);
       }} finally {{
         setLoading(false);
+      }}
+    }}
+    function showAccountsToast(msg, isErr) {{
+      const el = document.getElementById('accounts-toast');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.className = 'toast' + (isErr ? ' err' : '');
+    }}
+    function setModalStatus(msg, isErr) {{
+      const el = document.getElementById('connect-modal-status');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.className = 'toast' + (isErr ? ' err' : '');
+    }}
+    function setAccountJobLoading(active, msg) {{
+      const cardLoader = document.getElementById('accounts-job-loader');
+      const cardText = document.getElementById('accounts-job-text');
+      const modalLoader = document.getElementById('connect-modal-loader');
+      const modalText = document.getElementById('connect-modal-loader-text');
+      if (msg) {{
+        if (cardText) cardText.textContent = msg;
+        if (modalText) modalText.textContent = msg;
+      }}
+      if (cardLoader) cardLoader.classList.toggle('active', !!active);
+      const modalOpen = document.getElementById('connect-account-modal')?.classList.contains('open');
+      if (modalLoader) modalLoader.classList.toggle('active', !!active && !!modalOpen);
+      const submitBtn = document.getElementById('connect-submit-btn');
+      if (submitBtn) submitBtn.disabled = !!active;
+    }}
+    function openConnectModal() {{
+      document.getElementById('acct-alias-input').value = '';
+      document.getElementById('acct-label-input').value = '';
+      document.getElementById('acct-default-checkbox').checked = false;
+      setModalStatus('', false);
+      document.getElementById('connect-account-modal').classList.add('open');
+      document.getElementById('acct-alias-input').focus();
+    }}
+    function closeConnectModal() {{
+      document.getElementById('connect-account-modal').classList.remove('open');
+      const modalLoader = document.getElementById('connect-modal-loader');
+      if (modalLoader) modalLoader.classList.remove('active');
+    }}
+    function formatTimestamp(ts) {{
+      if (!ts) return 'Never verified';
+      try {{
+        const d = new Date(ts);
+        if (!isNaN(d.getTime())) return d.toLocaleString();
+      }} catch {{}}
+      return String(ts);
+    }}
+    function renderAccounts(data) {{
+      const list = document.getElementById('accounts-list');
+      if (!list) return;
+      const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      list.innerHTML = '';
+
+      if (document.getElementById('sum-accounts')) {{
+        document.getElementById('sum-accounts').textContent =
+          String(accounts.length) + (data.default_account ? ' (' + data.default_account + ')' : '');
+      }}
+
+      if (!accounts.length) {{
+        const empty = document.createElement('div');
+        empty.className = 'accounts-empty';
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.style.margin = '0 0 10px';
+        p.textContent = 'No Google Recorder accounts connected yet. Click "+ Add Account" to sign in once in an isolated browser profile.';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'primary sm';
+        btn.textContent = '+ Add Account';
+        btn.onclick = openConnectModal;
+        empty.appendChild(p);
+        empty.appendChild(btn);
+        list.appendChild(empty);
+        return;
+      }}
+
+      accounts.forEach((acct) => {{
+        const row = document.createElement('div');
+        row.className = 'account-row' + (acct.is_default ? ' is-default' : '');
+
+        const main = document.createElement('div');
+        main.className = 'acct-main';
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'acct-title';
+        const aliasSpan = document.createElement('span');
+        aliasSpan.className = 'acct-alias';
+        aliasSpan.textContent = acct.alias || 'default';
+        titleRow.appendChild(aliasSpan);
+        if (acct.is_default) {{
+          const defBadge = document.createElement('span');
+          defBadge.className = 'badge-default';
+          defBadge.textContent = 'DEFAULT';
+          titleRow.appendChild(defBadge);
+        }}
+        if (acct.has_browser_profile) {{
+          const profBadge = document.createElement('span');
+          profBadge.className = 'badge-profile';
+          profBadge.textContent = 'Isolated Profile';
+          titleRow.appendChild(profBadge);
+        }}
+        main.appendChild(titleRow);
+
+        const emailDiv = document.createElement('div');
+        emailDiv.className = 'acct-email';
+        emailDiv.textContent = acct.email || '(email pending verification)';
+        main.appendChild(emailDiv);
+
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'acct-meta';
+        const verSpan = document.createElement('span');
+        verSpan.textContent = 'Last verified: ' + formatTimestamp(acct.last_verified_at);
+        metaDiv.appendChild(verSpan);
+        if (acct.last_sync_at) {{
+          const syncSpan = document.createElement('span');
+          syncSpan.textContent = 'Last sync: ' + formatTimestamp(acct.last_sync_at);
+          metaDiv.appendChild(syncSpan);
+        }}
+        main.appendChild(metaDiv);
+
+        if (Array.isArray(acct.labels) && acct.labels.length) {{
+          const labelsDiv = document.createElement('div');
+          labelsDiv.className = 'acct-labels';
+          acct.labels.forEach((lbl) => {{
+            const pill = document.createElement('span');
+            pill.className = 'label-pill';
+            const txt = document.createElement('span');
+            txt.textContent = lbl;
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'button';
+            rmBtn.title = 'Remove label ' + lbl;
+            rmBtn.textContent = '×';
+            rmBtn.onclick = () => accountAction('remove_label', acct.alias, lbl);
+            pill.appendChild(txt);
+            pill.appendChild(rmBtn);
+            labelsDiv.appendChild(pill);
+          }});
+          main.appendChild(labelsDiv);
+        }}
+
+        const actions = document.createElement('div');
+        actions.className = 'acct-actions';
+
+        if (!acct.is_default) {{
+          const defBtn = document.createElement('button');
+          defBtn.type = 'button';
+          defBtn.className = 'sm';
+          defBtn.textContent = 'Make Default';
+          defBtn.onclick = () => accountAction('set_default', acct.alias);
+          actions.appendChild(defBtn);
+        }}
+
+        if (labelInputAlias === acct.alias) {{
+          const form = document.createElement('form');
+          form.className = 'inline-label-form';
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.placeholder = 'personal / work';
+          inp.autocomplete = 'off';
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'submit';
+          saveBtn.className = 'primary sm';
+          saveBtn.textContent = 'Add';
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'sm';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => {{ labelInputAlias = null; refreshAccounts(); }};
+          form.onsubmit = (ev) => {{
+            ev.preventDefault();
+            const val = inp.value.trim();
+            if (!val) return;
+            labelInputAlias = null;
+            accountAction('add_label', acct.alias, val);
+          }};
+          form.appendChild(inp);
+          form.appendChild(saveBtn);
+          form.appendChild(cancelBtn);
+          actions.appendChild(form);
+          setTimeout(() => inp.focus(), 10);
+        }} else {{
+          const lblBtn = document.createElement('button');
+          lblBtn.type = 'button';
+          lblBtn.className = 'sm';
+          lblBtn.textContent = '+ Label';
+          lblBtn.onclick = () => {{ labelInputAlias = acct.alias; renderAccounts(data); }};
+          actions.appendChild(lblBtn);
+        }}
+
+        const refBtn = document.createElement('button');
+        refBtn.type = 'button';
+        refBtn.className = 'cyan sm';
+        refBtn.textContent = 'Silent Refresh';
+        refBtn.onclick = () => triggerSilentRefresh(acct.alias);
+        actions.appendChild(refBtn);
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'danger sm';
+        rmBtn.textContent = 'Remove';
+        rmBtn.onclick = () => {{
+          if (window.confirm('Disconnect Google Recorder account "' + acct.alias + '"? Your local SHA-256 audio vault will NOT be deleted.')) {{
+            accountAction('remove', acct.alias);
+          }}
+        }};
+        actions.appendChild(rmBtn);
+
+        row.appendChild(main);
+        row.appendChild(actions);
+        list.appendChild(row);
+      }});
+    }}
+    function stopAccountPolling() {{
+      if (accountPollTimer) {{
+        clearInterval(accountPollTimer);
+        accountPollTimer = null;
+      }}
+    }}
+    function startAccountPolling() {{
+      if (accountPollTimer) return;
+      accountPollTimer = setInterval(() => refreshAccounts(true), 1200);
+    }}
+    function handleActiveJob(job) {{
+      if (!job) {{
+        setAccountJobLoading(false);
+        stopAccountPolling();
+        return;
+      }}
+      const isNewOrChanged = (job.job_id !== trackedJobId) || (job.status !== trackedJobStatus);
+      trackedJobId = job.job_id;
+      trackedJobStatus = job.status;
+      if (job.status === 'running') {{
+        setAccountJobLoading(true, job.message || 'Working on Google Recorder account…');
+        startAccountPolling();
+      }} else {{
+        setAccountJobLoading(false);
+        stopAccountPolling();
+        if (isNewOrChanged) {{
+          if (job.status === 'completed') {{
+            showAccountsToast(job.message || 'Account updated successfully.', false);
+            setModalStatus(job.message || 'Account connected!', false);
+            if (job.kind === 'connect') {{
+              setTimeout(closeConnectModal, 600);
+            }}
+          }} else if (job.status === 'failed') {{
+            const errMsg = job.message || job.error || 'Account operation failed.';
+            showAccountsToast(errMsg, true);
+            setModalStatus(errMsg, true);
+          }}
+        }}
+      }}
+    }}
+    async function refreshAccounts(fromPoll) {{
+      try {{
+        const resp = await fetch('/api/v1/accounts', {{ headers: authHeaders() }});
+        if (!resp.ok) {{
+          if (!fromPoll && resp.status !== 401) {{
+            showAccountsToast('Could not load accounts (HTTP ' + resp.status + ').', true);
+          }}
+          return;
+        }}
+        const data = await resp.json();
+        renderAccounts(data);
+        handleActiveJob(data.active_job || null);
+      }} catch (err) {{
+        if (!fromPoll) showAccountsToast('Could not reach accounts API: ' + err, true);
+      }}
+    }}
+    async function submitConnectAccount(ev) {{
+      ev.preventDefault();
+      const alias = (document.getElementById('acct-alias-input').value || '').trim();
+      const label = (document.getElementById('acct-label-input').value || '').trim();
+      const makeDefault = !!document.getElementById('acct-default-checkbox').checked;
+      setModalStatus('', false);
+      setAccountJobLoading(true, 'Launching isolated Chrome/Edge sign-in window…');
+      try {{
+        const resp = await fetch('/api/v1/accounts/connect', {{
+          method: 'POST',
+          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
+          body: JSON.stringify({{ alias: alias, label: label, make_default: makeDefault, authuser: 0 }})
+        }});
+        const data = await resp.json();
+        if (!resp.ok) {{
+          setAccountJobLoading(false);
+          setModalStatus(data.error || 'Could not start browser sign-in.', true);
+          return;
+        }}
+        trackedJobId = data.job_id || null;
+        trackedJobStatus = 'running';
+        setModalStatus('Browser sign-in launched for "' + (data.alias || 'account') + '". Complete sign-in in the Chrome/Edge window…', false);
+        startAccountPolling();
+      }} catch (err) {{
+        setAccountJobLoading(false);
+        setModalStatus('Connect failed: ' + err, true);
+      }}
+    }}
+    async function triggerSilentRefresh(alias) {{
+      showAccountsToast('', false);
+      setAccountJobLoading(true, 'Silently refreshing session for "' + alias + '"…');
+      try {{
+        const resp = await fetch('/api/v1/accounts/refresh', {{
+          method: 'POST',
+          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
+          body: JSON.stringify({{ account: alias }})
+        }});
+        const data = await resp.json();
+        if (!resp.ok) {{
+          setAccountJobLoading(false);
+          showAccountsToast(data.error || 'Silent refresh failed.', true);
+          return;
+        }}
+        trackedJobId = data.job_id || null;
+        trackedJobStatus = 'running';
+        startAccountPolling();
+      }} catch (err) {{
+        setAccountJobLoading(false);
+        showAccountsToast('Silent refresh failed: ' + err, true);
+      }}
+    }}
+    async function accountAction(action, account, label) {{
+      showAccountsToast('', false);
+      try {{
+        const resp = await fetch('/api/v1/accounts/action', {{
+          method: 'POST',
+          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
+          body: JSON.stringify({{ action: action, account: account, label: label || '' }})
+        }});
+        const data = await resp.json();
+        if (!resp.ok) {{
+          showAccountsToast(data.error || 'Account action failed.', true);
+          return;
+        }}
+        renderAccounts(data);
+        if (action === 'set_default') showAccountsToast('Default account set to "' + account + '".', false);
+        else if (action === 'add_label') showAccountsToast('Added label "' + label + '" to "' + account + '".', false);
+        else if (action === 'remove_label') showAccountsToast('Removed label "' + label + '" from "' + account + '".', false);
+        else if (action === 'remove') showAccountsToast('Disconnected "' + account + '" (local vault audio preserved).', false);
+      }} catch (err) {{
+        showAccountsToast('Account action failed: ' + err, true);
       }}
     }}
     async function toggleMode() {{
@@ -876,7 +1433,7 @@ class HostingManager:
         status_provider: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._state_dir = state_dir
-        self._status_provider = status_provider or default_recorder_summary
+        self._status_provider = status_provider or (lambda: default_recorder_summary(self.state_dir))
         self._lock = threading.RLock()
         self._server: _SanctuaryHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -884,6 +1441,9 @@ class HostingManager:
         self._bound_port: int | None = None
         self._rebind_done = threading.Event()
         self._rebind_done.set()
+        self._connect_jobs: dict[str, dict[str, Any]] = {}
+        self._connect_jobs_lock = threading.Lock()
+        self._latest_connect_job_id: str | None = None
 
     def wait_for_rebind(self, timeout: float = 3.0) -> bool:
         """Wait until any in-flight background bind-host switch completes."""
@@ -920,6 +1480,254 @@ class HostingManager:
             return res if isinstance(res, dict) else {}
         except Exception:
             return {}
+
+    def _account_store(self) -> Any:
+        from .auth import AccountStore
+
+        return AccountStore(config_dir=self.state_dir)
+
+    def list_safe_accounts(self) -> list[dict[str, Any]]:
+        store = self._account_store()
+        return [_safe_account_entry(prof) for prof in store.list_accounts()]
+
+    def get_active_account_job(self) -> dict[str, Any] | None:
+        """Return safe metadata for the currently running or most recent connect/refresh job."""
+        with self._connect_jobs_lock:
+            running = [j for j in self._connect_jobs.values() if j.get("status") == "running"]
+            if running:
+                target = running[-1]
+            elif self._latest_connect_job_id and self._latest_connect_job_id in self._connect_jobs:
+                target = self._connect_jobs[self._latest_connect_job_id]
+            else:
+                return None
+            snap = dict(target)
+            if isinstance(snap.get("account"), dict):
+                snap["account"] = _safe_account_entry(snap["account"])
+            return snap
+
+    def accounts_payload(self) -> dict[str, Any]:
+        store = self._account_store()
+        accounts = [_safe_account_entry(prof) for prof in store.list_accounts()]
+        return {
+            "status": "ok",
+            "accounts": accounts,
+            "default_account": store.get_default_alias(),
+            "active_job": self.get_active_account_job(),
+            "dashboard_url": CANONICAL_URL,
+        }
+
+    def _prune_connect_jobs_locked(self, max_entries: int = 25) -> None:
+        if len(self._connect_jobs) <= max_entries:
+            return
+        finished_ids = [
+            jid for jid, job in self._connect_jobs.items()
+            if job.get("status") != "running" and jid != self._latest_connect_job_id
+        ]
+        for jid in finished_ids[: max(0, len(self._connect_jobs) - max_entries)]:
+            self._connect_jobs.pop(jid, None)
+
+    def _launch_account_job(
+        self,
+        *,
+        kind: str,
+        alias_arg: str | None,
+        display_alias: str,
+        authuser: int,
+        label: str = "",
+        make_default: bool = False,
+    ) -> dict[str, Any]:
+        with self._connect_jobs_lock:
+            for existing in self._connect_jobs.values():
+                if existing.get("status") == "running" and existing.get("alias") == display_alias:
+                    raise RuntimeError(
+                        f"A {existing.get('kind', 'connect')} job is already running for account {display_alias!r}."
+                    )
+            job_id = f"{kind}_{secrets.token_hex(6)}"
+            self._connect_jobs[job_id] = {
+                "job_id": job_id,
+                "kind": kind,
+                "alias": display_alias,
+                "status": "running",
+                "message": (
+                    f"Waiting for interactive Google Recorder sign-in ({display_alias})…"
+                    if kind == "connect"
+                    else f"Silently refreshing Google Recorder session ({display_alias})…"
+                ),
+                "started_at": _utc_now_iso(),
+                "finished_at": "",
+                "account": None,
+                "error": "",
+            }
+            self._latest_connect_job_id = job_id
+            self._prune_connect_jobs_locked()
+
+        def _worker() -> None:
+            from . import auth as auth_mod
+
+            try:
+                store = self._account_store()
+                res = auth_mod.browser_login_and_capture(
+                    store,
+                    alias=alias_arg,
+                    authuser=authuser,
+                    headless=(kind == "refresh"),
+                )
+                raw_acct = res.get("account") if isinstance(res, dict) else None
+                final_alias = (
+                    (str(raw_acct.get("alias")).strip() if isinstance(raw_acct, dict) and raw_acct.get("alias") else "")
+                    or (alias_arg or "")
+                    or display_alias
+                )
+                if kind == "connect" and final_alias:
+                    if label:
+                        for lbl in [part.strip() for part in label.split(",") if part.strip()]:
+                            try:
+                                store.add_label(final_alias, lbl)
+                            except LookupError:
+                                pass
+                    if make_default:
+                        try:
+                            store.set_default_account(final_alias)
+                        except LookupError:
+                            pass
+
+                safe_acct: dict[str, Any] | None = None
+                if final_alias:
+                    try:
+                        safe_acct = _safe_account_entry(store.get_account(final_alias))
+                    except LookupError:
+                        safe_acct = _safe_account_entry(raw_acct) if isinstance(raw_acct, dict) else None
+                elif isinstance(raw_acct, dict):
+                    safe_acct = _safe_account_entry(raw_acct)
+
+                with self._connect_jobs_lock:
+                    entry = self._connect_jobs.get(job_id)
+                    if entry is not None:
+                        resolved_alias = (safe_acct or {}).get("alias") or final_alias
+                        entry["status"] = "completed"
+                        entry["alias"] = resolved_alias
+                        entry["account"] = safe_acct
+                        entry["finished_at"] = _utc_now_iso()
+                        email_str = f" ({safe_acct['email']})" if safe_acct and safe_acct.get("email") else ""
+                        entry["message"] = (
+                            f"Connected Google Recorder account {resolved_alias}{email_str}."
+                            if kind == "connect"
+                            else f"Silently refreshed session for {resolved_alias}{email_str}."
+                        )
+            except Exception as exc:
+                safe_err = _sanitize_error_text(str(exc)) or "Unknown error"
+                with self._connect_jobs_lock:
+                    entry = self._connect_jobs.get(job_id)
+                    if entry is not None:
+                        entry["status"] = "failed"
+                        entry["error"] = safe_err
+                        entry["finished_at"] = _utc_now_iso()
+                        entry["message"] = f"{kind.capitalize()} failed for {display_alias}: {safe_err}"
+
+        t = threading.Thread(
+            target=_worker,
+            daemon=True,
+            name=f"{SERVICE_ID}-{kind}-{display_alias}",
+        )
+        t.start()
+        return {
+            "status": "started",
+            "job_id": job_id,
+            "alias": display_alias,
+            "kind": kind,
+        }
+
+    def start_connect_account_job(
+        self,
+        *,
+        alias: str = "",
+        label: str = "",
+        make_default: bool = False,
+        authuser: int = 0,
+    ) -> dict[str, Any]:
+        from .auth import slugify_account
+
+        try:
+            authuser_int = int(authuser)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("authuser must be a non-negative integer.") from exc
+        if authuser_int < 0:
+            raise ValueError("authuser must be a non-negative integer.")
+
+        raw_alias = str(alias or "").strip()
+        alias_arg = slugify_account(raw_alias) if raw_alias else None
+        display_alias = alias_arg or f"account_{authuser_int}"
+        return self._launch_account_job(
+            kind="connect",
+            alias_arg=alias_arg,
+            display_alias=display_alias,
+            authuser=authuser_int,
+            label=str(label or "").strip(),
+            make_default=bool(make_default),
+        )
+
+    def start_refresh_account_job(self, *, account: str = "") -> dict[str, Any]:
+        store = self._account_store()
+        prof = store.get_account(str(account or "").strip() or None)
+        return self._launch_account_job(
+            kind="refresh",
+            alias_arg=prof.alias,
+            display_alias=prof.alias,
+            authuser=int(prof.authuser),
+        )
+
+    def handle_account_action(self, *, action: str, account: str, label: str = "") -> dict[str, Any]:
+        act = str(action or "").strip().lower()
+        acct = str(account or "").strip()
+        lbl = str(label or "").strip()
+        if act not in ("set_default", "add_label", "remove_label", "remove"):
+            raise ValueError(
+                f"Unknown account action {act!r}. Expected one of: set_default, add_label, remove_label, remove."
+            )
+        if not acct:
+            raise ValueError("account is required.")
+        store = self._account_store()
+        if act == "set_default":
+            prof = store.set_default_account(acct)
+            return {
+                "status": "ok",
+                "action": act,
+                "account": _safe_account_entry(prof),
+                "default_account": store.get_default_alias(),
+                "accounts": self.list_safe_accounts(),
+            }
+        if act == "add_label":
+            if not lbl:
+                raise ValueError("label is required for add_label.")
+            prof = store.add_label(acct, lbl)
+            return {
+                "status": "ok",
+                "action": act,
+                "account": _safe_account_entry(prof),
+                "default_account": store.get_default_alias(),
+                "accounts": self.list_safe_accounts(),
+            }
+        if act == "remove_label":
+            if not lbl:
+                raise ValueError("label is required for remove_label.")
+            prof = store.remove_label(acct, lbl)
+            return {
+                "status": "ok",
+                "action": act,
+                "account": _safe_account_entry(prof),
+                "default_account": store.get_default_alias(),
+                "accounts": self.list_safe_accounts(),
+            }
+        # act == "remove" — never deletes local vault audio files
+        removed = store.remove_account(acct)
+        return {
+            "status": "ok",
+            "action": act,
+            "removed": _safe_account_entry(removed.get("removed", {})),
+            "vault_preserved": bool(removed.get("vault_preserved", True)),
+            "default_account": removed.get("default_account"),
+            "accounts": self.list_safe_accounts(),
+        }
 
     def health_payload(self) -> dict[str, Any]:
         cfg = self.load_config()
@@ -1127,6 +1935,13 @@ class HostingManager:
                     self._send_json(mgr.hosting_status(), status=200)
                     return
 
+                if path == "/api/v1/accounts":
+                    allowed, _ = self._check_access()
+                    if not allowed:
+                        return
+                    self._send_json(mgr.accounts_payload(), status=200)
+                    return
+
                 self._send_json({"status": "error", "error": "Not found."}, status=404)
 
             def do_POST(self) -> None:
@@ -1173,6 +1988,74 @@ class HostingManager:
                             allow_delegate=False,
                         )
                         self._send_json(res, status=200)
+                        return
+
+                if path in ("/api/v1/accounts/connect", "/api/v1/accounts/refresh", "/api/v1/accounts/action"):
+                    if not is_loopback_request(self.client_address[0], self.headers):
+                        self._send_json(
+                            {"status": "error", "error": f"{path} is strictly restricted to loopback requests."},
+                            status=403,
+                        )
+                        return
+                    try:
+                        body = self._read_json()
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": f"Invalid JSON payload: {exc}"}, status=400)
+                        return
+
+                    if path == "/api/v1/accounts/connect":
+                        try:
+                            res = mgr.start_connect_account_job(
+                                alias=str(body.get("alias") or ""),
+                                label=str(body.get("label") or ""),
+                                make_default=bool(body.get("make_default", False)),
+                                authuser=body.get("authuser", 0),
+                            )
+                            self._send_json(res, status=200)
+                        except ValueError as exc:
+                            self._send_json({"status": "error", "error": str(exc)}, status=400)
+                        except RuntimeError as exc:
+                            self._send_json(
+                                {
+                                    "status": "error",
+                                    "error": str(exc),
+                                    "active_job": mgr.get_active_account_job(),
+                                },
+                                status=409,
+                            )
+                        return
+
+                    if path == "/api/v1/accounts/refresh":
+                        try:
+                            res = mgr.start_refresh_account_job(
+                                account=str(body.get("account") or body.get("alias") or ""),
+                            )
+                            self._send_json(res, status=200)
+                        except LookupError as exc:
+                            self._send_json({"status": "error", "error": str(exc)}, status=404)
+                        except RuntimeError as exc:
+                            self._send_json(
+                                {
+                                    "status": "error",
+                                    "error": str(exc),
+                                    "active_job": mgr.get_active_account_job(),
+                                },
+                                status=409,
+                            )
+                        return
+
+                    if path == "/api/v1/accounts/action":
+                        try:
+                            res = mgr.handle_account_action(
+                                action=str(body.get("action") or ""),
+                                account=str(body.get("account") or body.get("alias") or ""),
+                                label=str(body.get("label") or ""),
+                            )
+                            self._send_json(res, status=200)
+                        except LookupError as exc:
+                            self._send_json({"status": "error", "error": str(exc)}, status=404)
+                        except ValueError as exc:
+                            self._send_json({"status": "error", "error": str(exc)}, status=400)
                         return
 
                 if path != "/api/v1/hosting":
