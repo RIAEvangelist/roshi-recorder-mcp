@@ -1095,3 +1095,96 @@ def test_live_browser_cdp_detection_auth_apis_and_zero_flag_playwright(tmp_path:
         assert captured_launch_kwargs.get("ignore_default_args") == ["--enable-automation", "--no-sandbox"]
         assert "args" not in captured_launch_kwargs
         mock_iso_ctx.add_cookies.assert_called_once()
+
+
+def test_content_tags_custom_tags_live_transcribing_note_and_hourly_polls(tmp_path: Path) -> None:
+    from recorder_mcp.content_tags import clear_transcribing_marker, write_transcribing_marker
+    from recorder_mcp.policy import PrivacyPolicy
+    from recorder_mcp.vault import RecordingsVault
+
+    state_dir = tmp_path / "state"
+    vault_dir = tmp_path / "vault"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    pol = PrivacyPolicy(path=state_dir / "privacy_policy.json")
+    vault = RecordingsVault(vault_dir=vault_dir, policy=pol)
+
+    wav1 = _write_test_wav(tmp_path / "call1.wav", duration_sec=1.0)
+    rec = vault.import_local_audio(
+        wav1,
+        title="Officer Gray — Schank Family Law dispatch call",
+        account="flashevangelist",
+        transcript_text="This is a recorded line with Officer Gray regarding our attorney hearing and case number.",
+    )
+    rid = rec["recording_id"]
+
+    mgr = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    with patch.object(hosting, "register_async"):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. HTML includes hourly/6h/12h/24h poll options + transcribing note + tag filter
+            code, html_b, _ = _http_call(port, "/")
+            html_s = html_b.decode("utf-8")
+            assert code == 200
+            for opt_val in ('value="3600"', 'value="21600"', 'value="43200"', 'value="86400"'):
+                assert opt_val in html_s
+            assert "studio-transcribing-note" in html_s
+            assert "vault-tag-select" in html_s
+
+            # 2. Content tags auto-detected (Legal / Law, Police / Civic, Phone Call)
+            code, body, _ = _http_call(port, "/api/v1/vault/recordings")
+            assert code == 200
+            vdata = json.loads(body)
+            tag_ids = {t["id"] for t in vdata["recordings"][0]["content_tags"]}
+            assert "legal" in tag_ids
+            assert "civic" in tag_ids
+            assert "phone_call" in tag_ids
+            assert vdata["active_transcriptions"] == []
+
+            # 3. Cross-process .transcribing.json marker immediately surfaces live transcribing status
+            write_transcribing_marker(rec["transcript_dir"], recording_id=rid, title=rec["title"], profile="court")
+            try:
+                code, body, _ = _http_call(port, "/api/v1/vault/recordings")
+                vdata2 = json.loads(body)
+                assert len(vdata2["active_transcriptions"]) == 1
+                assert vdata2["active_transcriptions"][0]["recording_id"] == rid
+                assert any(t["id"] == "transcribing" for t in vdata2["recordings"][0]["content_tags"])
+
+                code, sbody, _ = _http_call(port, f"/api/v1/vault/recordings/{rid}")
+                sdata = json.loads(sbody)
+                assert sdata["transcribing"] is not None
+                assert sdata["transcribing"]["profile"] == "court"
+            finally:
+                clear_transcribing_marker(rec["transcript_dir"])
+
+            # 4. Custom user tag add/filter/remove
+            code, tbody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/tags",
+                method="POST",
+                payload={"add_tags": ["Exhibit A"]},
+            )
+            assert code == 200
+            assert any(t["label"] == "Exhibit A" for t in json.loads(tbody)["studio"]["content_tags"])
+
+            code, fbody, _ = _http_call(port, "/api/v1/vault/recordings?tag=custom:exhibit+a")
+            assert code == 200
+            assert json.loads(fbody)["count"] == 1
+
+            # 5. Hourly poll interval works and updates live watcher
+            code, wbody, _ = _http_call(
+                port,
+                "/api/v1/watcher",
+                method="POST",
+                payload={"action": "start", "poll_interval_seconds": 21600, "ensure_auto_sync_rule": True},
+            )
+            assert code == 200
+            wdata = json.loads(wbody)
+            assert wdata["watcher"]["running"] is True
+            assert wdata["watcher"]["poll_interval_seconds"] == 21600.0
+            assert "6h" in wdata["message"]
+            _http_call(port, "/api/v1/watcher", method="POST", payload={"action": "stop"})
+        finally:
+            mgr.stop_server()

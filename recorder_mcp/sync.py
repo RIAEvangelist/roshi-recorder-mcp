@@ -734,41 +734,54 @@ def transcribe_vault_recording(
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = bridge["pythonpath"] + (os.pathsep + existing_pp if existing_pp else "")
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=3600, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"roshi-transcription-mcp failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[:400]}"
-        )
+    from .content_tags import clear_transcribing_marker, write_transcribing_marker
 
-    parsed_out: dict[str, Any] = {}
+    t_dir_marker = raw.get("transcript_dir") or ""
+    write_transcribing_marker(
+        t_dir_marker,
+        recording_id=str(raw["recording_id"]),
+        title=str(raw.get("title") or ""),
+        profile=profile,
+        stage=f"GPU diarization & ASR ({profile})",
+    )
     try:
-        parsed_out = json.loads(proc.stdout.strip())
-    except Exception:
-        parsed_out = {"raw_output": proc.stdout.strip()[-1000:]}
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=3600, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"roshi-transcription-mcp failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[:400]}"
+            )
 
-    job_dir_str = str(parsed_out.get("job_dir") or parsed_out.get("output_dir") or "")
-    vault_transcript_updated = False
-    if job_dir_str:
-        job_path = Path(job_dir_str)
-        backfill_transcript = None
-        backfill_speakers: dict[str, str] = {}
-        if update_vault_transcript and job_path.exists():
-            t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
-            if t_dir and (t_dir / "transcript.json").exists() and not (t_dir / "google_transcript.json").exists():
-                shutil.copy2(t_dir / "transcript.json", t_dir / "google_transcript.json")
-            backfill_transcript, backfill_speakers = _load_roshi_transcription_job_as_vault_transcript(job_path)
-            vault_transcript_updated = backfill_transcript is not None
+        parsed_out: dict[str, Any] = {}
+        try:
+            parsed_out = json.loads(proc.stdout.strip())
+        except Exception:
+            parsed_out = {"raw_output": proc.stdout.strip()[-1000:]}
 
-        meta_patch: dict[str, Any] = {"recording_id": raw["recording_id"]}
-        if backfill_speakers:
-            meta_patch["speakers"] = backfill_speakers
-        vault.upsert_recording(
-            meta_patch,
-            account=raw["account"],
-            source=raw["source"],
-            transcript=backfill_transcript,
-            transcription_job_dir=job_dir_str,
-        )
+        job_dir_str = str(parsed_out.get("job_dir") or parsed_out.get("output_dir") or "")
+        vault_transcript_updated = False
+        if job_dir_str:
+            job_path = Path(job_dir_str)
+            backfill_transcript = None
+            backfill_speakers: dict[str, str] = {}
+            if update_vault_transcript and job_path.exists():
+                t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
+                if t_dir and (t_dir / "transcript.json").exists() and not (t_dir / "google_transcript.json").exists():
+                    shutil.copy2(t_dir / "transcript.json", t_dir / "google_transcript.json")
+                backfill_transcript, backfill_speakers = _load_roshi_transcription_job_as_vault_transcript(job_path)
+                vault_transcript_updated = backfill_transcript is not None
+
+            meta_patch: dict[str, Any] = {"recording_id": raw["recording_id"]}
+            if backfill_speakers:
+                meta_patch["speakers"] = backfill_speakers
+            vault.upsert_recording(
+                meta_patch,
+                account=raw["account"],
+                source=raw["source"],
+                transcript=backfill_transcript,
+                transcription_job_dir=job_dir_str,
+            )
+    finally:
+        clear_transcribing_marker(t_dir_marker)
 
     return {
         "status": "transcribed",

@@ -588,9 +588,74 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--muted);
     }
     .mini-tag.court { background: rgba(212,168,83,0.18); color: var(--gold); }
+    .mini-tag.draft { background: rgba(148,163,184,0.16); color: #cbd5e1; }
     .mini-tag.live { background: rgba(52,211,153,0.16); color: var(--green); }
     .mini-tag.audio { background: rgba(56,189,248,0.16); color: var(--cyan); }
     .mini-tag.deleted { background: rgba(248,113,113,0.16); color: #fca5a5; }
+    .mini-tag.topic { background: rgba(56,189,248,0.14); color: #bae6fd; border: 1px solid rgba(56,189,248,0.26); }
+    .mini-tag.topic-legal { background: rgba(212,168,83,0.16); color: #fde68a; border: 1px solid rgba(212,168,83,0.34); }
+    .mini-tag.topic-civic { background: rgba(96,165,250,0.18); color: #bfdbfe; border: 1px solid rgba(96,165,250,0.34); }
+    .mini-tag.topic-medical { background: rgba(52,211,153,0.16); color: #a7f3d0; border: 1px solid rgba(52,211,153,0.34); }
+    .mini-tag.topic-consumer { background: rgba(251,146,60,0.16); color: #fed7aa; border: 1px solid rgba(251,146,60,0.34); }
+    .mini-tag.topic-personal { background: rgba(244,114,182,0.16); color: #fbcfe8; border: 1px solid rgba(244,114,182,0.34); }
+    .mini-tag.audio-event { background: rgba(167,139,250,0.16); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.30); }
+    .mini-tag.custom { background: rgba(45,212,191,0.16); color: #99f6e4; border: 1px solid rgba(45,212,191,0.35); }
+    .mini-tag.transcribing {
+      background: rgba(192,132,252,0.24);
+      color: #f3e8ff;
+      border: 1px solid rgba(192,132,252,0.65);
+      animation: tx-pulse 1.5s ease-in-out infinite;
+    }
+    @keyframes tx-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(192,132,252,0.45); }
+      50% { box-shadow: 0 0 0 4px rgba(192,132,252,0.0); }
+    }
+    .studio-tags-bar {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .studio-tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .studio-tag-pill button {
+      border: 0; background: transparent; color: inherit; padding: 0 2px; font-size: 0.85rem; line-height: 1;
+    }
+    .tx-live-note {
+      display: none;
+      align-items: center;
+      gap: 11px;
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: linear-gradient(90deg, rgba(192,132,252,0.16), rgba(56,189,248,0.14));
+      border: 1px solid rgba(192,132,252,0.52);
+      font-size: 0.82rem;
+      color: #f3e8ff;
+    }
+    .tx-live-note.visible { display: flex; }
+    .global-tx-banner {
+      display: none;
+      margin-bottom: 12px;
+      padding: 9px 14px;
+      border-radius: 13px;
+      background: linear-gradient(90deg, rgba(88,28,135,0.42), rgba(15,25,42,0.96));
+      border: 1px solid rgba(192,132,252,0.52);
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .global-tx-banner.visible { display: flex; }
     .vi-snippet {
       font-size: 0.76rem;
       color: #cbd5e1;
@@ -1140,6 +1205,22 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div id="global-sync-log" class="sync-log" style="display:none;"></div>
     </div>
 
+    <!-- Global Live Transcription Note Banner (when any recording is actively transcribing) -->
+    <div id="global-tx-banner" class="global-tx-banner" role="status" aria-live="polite">
+      <div class="row" style="gap:10px; min-width:0; flex:1;">
+        <div class="mokugyo-stage" style="width:32px; height:32px;">
+          <div class="mokugyo-ripple"></div>
+          <img class="mokugyo-body" src="/assets/mokugyo.png" alt="" style="width:26px; height:26px;">
+          <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="" style="width:22px; height:22px;">
+        </div>
+        <div style="min-width:0;">
+          <div style="font-weight:700; font-size:0.86rem; color:#e9d5ff;" id="global-tx-title">Currently Transcribing on Local GPU…</div>
+          <div class="muted" style="font-size:0.78rem; color:#ddd6fe;" id="global-tx-sub"></div>
+        </div>
+      </div>
+      <button type="button" class="cyan xs" id="global-tx-jump-btn" onclick="jumpToActiveTranscription()">Open Recording</button>
+    </div>
+
     <div id="auth-gate" class="auth-gate">
       <strong>Bearer Token Required (Intranet Mode)</strong>
       <p class="muted" style="margin:6px 0 10px;">This request arrived over LAN. Paste the Bearer token generated on the host machine to authenticate this browser session.</p>
@@ -1186,6 +1267,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
             <select id="vault-account-select" aria-label="Filter recordings by account" onchange="onVaultAccountSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
               <option value="">All Accounts</option>
             </select>
+            <select id="vault-tag-select" aria-label="Filter recordings by content tag" onchange="onVaultTagSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
+              <option value="">All Content Tags</option>
+            </select>
           </div>
           <div id="vault-list" class="vault-list">
             <div class="muted" style="padding:18px; text-align:center;">Loading recordings…</div>
@@ -1205,13 +1289,28 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div id="studio-active" style="display:none;">
             <div class="studio-head">
               <div class="studio-title-row">
-                <div>
+                <div style="min-width:0; flex:1;">
                   <h2 id="studio-rec-title" class="studio-title">—</h2>
                   <div id="studio-rec-meta" class="studio-meta"></div>
+                  <div id="studio-tags-bar" class="studio-tags-bar"></div>
                 </div>
-                <div class="row" style="gap:6px;">
+                <div class="row" style="gap:6px; align-items:center;">
+                  <select id="studio-tx-profile" aria-label="GPU transcription quality profile" style="padding:5px 8px; font-size:0.76rem;">
+                    <option value="dual" selected>GPU: Dual (Recommended)</option>
+                    <option value="court">GPU: Court Max</option>
+                    <option value="fast">GPU: Fast</option>
+                  </select>
+                  <button type="button" id="studio-transcribe-btn" class="cyan sm" onclick="triggerStudioTranscribe()">Transcribe (GPU)</button>
                   <span id="studio-edit-status" class="muted" style="font-size:0.78rem;"></span>
                 </div>
+              </div>
+              <div id="studio-transcribing-note" class="tx-live-note" role="status" aria-live="polite">
+                <div class="mokugyo-stage" style="width:30px; height:30px;">
+                  <div class="mokugyo-ripple"></div>
+                  <img class="mokugyo-body" src="/assets/mokugyo.png" alt="" style="width:24px; height:24px;">
+                  <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="" style="width:20px; height:20px;">
+                </div>
+                <div id="studio-transcribing-note-text">Currently being transcribed on local GPU…</div>
               </div>
             </div>
 
@@ -1327,11 +1426,16 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <span>Live Auto-Sync &amp; Recording Watcher</span>
           <div class="row" style="gap:8px;">
             <span id="watcher-status-pill" class="pill idle"><span class="dot"></span><span id="watcher-status-text">PAUSED</span></span>
-            <select id="watcher-interval" aria-label="Auto-sync poll interval" style="padding:5px 8px; font-size:0.78rem;">
+            <select id="watcher-interval" aria-label="Auto-sync poll interval" onchange="onWatcherIntervalChange()" style="padding:5px 8px; font-size:0.78rem;">
               <option value="15">Poll every 15s</option>
               <option value="30" selected>Poll every 30s</option>
-              <option value="60">Poll every 60s</option>
-              <option value="300">Poll every 5m</option>
+              <option value="60">Poll every 1 min</option>
+              <option value="300">Poll every 5 min</option>
+              <option value="900">Poll every 15 min</option>
+              <option value="3600">Poll every 1 hour</option>
+              <option value="21600">Poll every 6 hours</option>
+              <option value="43200">Poll every 12 hours</option>
+              <option value="86400">Poll every 24 hours</option>
             </select>
             <button type="button" id="watcher-toggle-btn" class="green sm" onclick="toggleAutoSyncWatcher()">Start Live Auto-Sync</button>
             <button type="button" id="watcher-check-btn" class="cyan sm" onclick="triggerWatcherPollOnce()">Check Now</button>
@@ -1584,8 +1688,12 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     let currentState = null;
     let vaultData = null;
     let selectedAccountFilter = '';
+    let selectedTagFilter = '';
     let selectedRecordingId = null;
     let currentStudio = null;
+    let activeTranscriptionId = null;
+    let transcribePollTimer = null;
+    let showStudioAddTagForm = false;
     let transcriptViewMode = 'diarization'; // 'diarization' | 'court'
     let editingTurnIndex = null;
     let searchDebounceTimer = null;
@@ -1684,6 +1792,37 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const rem = (s % 60).toFixed(1).padStart(4, '0');
       return String(mins).padStart(2, '0') + ':' + rem;
     }
+    function formatIntervalShort(sec) {
+      const s = Math.max(1, Math.round(Number(sec) || 30));
+      if (s >= 86400 && s % 86400 === 0) return (s / 86400) + 'd';
+      if (s >= 3600 && s % 3600 === 0) return (s / 3600) + 'h';
+      if (s >= 60 && s % 60 === 0) return (s / 60) + 'm';
+      return s + 's';
+    }
+    function formatCountdown(sec) {
+      const total = Math.max(0, Math.ceil(Number(sec) || 0));
+      const h = Math.floor(total / 3600);
+      const m = Math.floor((total % 3600) / 60);
+      const s = total % 60;
+      if (h > 0) return h + 'h ' + m + 'm ' + s + 's';
+      if (m > 0) return m + 'm ' + s + 's';
+      return s + 's';
+    }
+    function tagCssClass(tag) {
+      const cat = String(tag.category || '');
+      const id = String(tag.id || '');
+      if (cat === 'transcribing') return 'transcribing';
+      if (id === 'court_diarized') return 'court';
+      if (id === 'google_draft') return 'draft';
+      if (cat === 'custom') return 'custom';
+      if (cat === 'audio_event') return 'audio-event';
+      if (id === 'legal') return 'topic-legal';
+      if (id === 'civic') return 'topic-civic';
+      if (id === 'medical') return 'topic-medical';
+      if (id === 'consumer') return 'topic-consumer';
+      if (id === 'personal') return 'topic-personal';
+      return 'topic';
+    }
     function formatTimestamp(ts) {
       if (!ts) return 'Never';
       try {
@@ -1755,6 +1894,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const params = new URLSearchParams();
       if (q) params.set('q', q);
       if (selectedAccountFilter) params.set('account', selectedAccountFilter);
+      if (selectedTagFilter) params.set('tag', selectedTagFilter);
       params.set('limit', '350');
       try {
         const resp = await fetch('/api/v1/vault/recordings?' + params.toString(), { headers: authHeaders() });
@@ -1769,6 +1909,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
         vaultData = data;
         renderVaultAccountChips(data.account_counts || [], data.total_vault_recordings || 0);
+        renderVaultTagSelect(data.tag_counts || []);
+        renderGlobalTranscriptionBanner(data.active_transcriptions || []);
         renderVaultList(data.recordings || [], data.total_vault_recordings || 0);
         document.getElementById('badge-vault-count').textContent = String(data.total_vault_recordings ?? (data.recordings || []).length);
         if (autoSelectFirst && !selectedRecordingId && Array.isArray(data.recordings) && data.recordings.length) {
@@ -1782,6 +1924,71 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     function onVaultAccountSelect(val) {
       selectedAccountFilter = val || '';
       loadVaultList();
+    }
+
+    function onVaultTagSelect(val) {
+      selectedTagFilter = val || '';
+      loadVaultList();
+    }
+
+    function filterByTag(tagId) {
+      selectedTagFilter = (selectedTagFilter === tagId) ? '' : tagId;
+      const sel = document.getElementById('vault-tag-select');
+      if (sel) sel.value = selectedTagFilter;
+      loadVaultList();
+    }
+
+    function renderVaultTagSelect(tagCounts) {
+      const sel = document.getElementById('vault-tag-select');
+      if (!sel) return;
+      const cur = selectedTagFilter || '';
+      sel.innerHTML = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'All Content Tags';
+      sel.appendChild(allOpt);
+      tagCounts.forEach((t) => {
+        const opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = t.label + ' (' + t.count + ')';
+        sel.appendChild(opt);
+      });
+      sel.value = cur;
+    }
+
+    function renderGlobalTranscriptionBanner(activeList) {
+      const banner = document.getElementById('global-tx-banner');
+      if (!banner) return;
+      if (Array.isArray(activeList) && activeList.length) {
+        const first = activeList[0];
+        activeTranscriptionId = first.recording_id;
+        banner.classList.add('visible');
+        document.getElementById('global-tx-title').textContent =
+          'Currently Transcribing on Local GPU (' + activeList.length + ' active): ' + (first.title || first.recording_id);
+        document.getElementById('global-tx-sub').textContent =
+          (first.stage || 'GPU diarization & ASR') + ' · profile: ' + (first.profile || 'dual') +
+          (first.elapsed_seconds ? (' · ' + formatCountdown(first.elapsed_seconds) + ' elapsed') : '');
+        if (!transcribePollTimer) {
+          transcribePollTimer = setInterval(() => {
+            loadVaultList();
+            if (selectedRecordingId) selectRecording(selectedRecordingId, true);
+          }, 2500);
+        }
+      } else {
+        activeTranscriptionId = null;
+        banner.classList.remove('visible');
+        if (transcribePollTimer) {
+          clearInterval(transcribePollTimer);
+          transcribePollTimer = null;
+          if (selectedRecordingId) selectRecording(selectedRecordingId, true);
+        }
+      }
+    }
+
+    function jumpToActiveTranscription() {
+      if (!activeTranscriptionId) return;
+      switchTab('vault');
+      selectRecording(activeTranscriptionId);
     }
 
     function renderVaultAccountChips(counts, total) {
@@ -1835,18 +2042,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         const badges = document.createElement('div');
         badges.className = 'vi-badges';
-        if (rec.has_audio) {
+        const ctags = Array.isArray(rec.content_tags) ? rec.content_tags : [];
+        ctags.slice(0, 5).forEach((tg) => {
           const t = document.createElement('span');
-          t.className = 'mini-tag audio';
-          t.textContent = 'Audio';
+          t.className = 'mini-tag ' + tagCssClass(tg);
+          t.textContent = tg.label;
           badges.appendChild(t);
-        }
-        if (rec.has_court_job) {
-          const t = document.createElement('span');
-          t.className = 'mini-tag court';
-          t.textContent = 'Court';
-          badges.appendChild(t);
-        }
+        });
         if (rec.account_connected) {
           const t = document.createElement('span');
           t.className = 'mini-tag live';
@@ -1856,7 +2058,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         if (rec.deleted_remotely_at) {
           const t = document.createElement('span');
           t.className = 'mini-tag deleted';
-          t.textContent = 'Cloud Deleted (Preserved)';
+          t.textContent = 'Cloud Deleted';
           badges.appendChild(t);
         }
         btn.appendChild(badges);
@@ -1871,31 +2073,140 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       });
     }
 
-    async function selectRecording(rid) {
+    async function selectRecording(rid, silent) {
       selectedRecordingId = rid;
-      editingTurnIndex = null;
-      clearHighlightSelection();
-      showTxToast('', false);
-      const clipBanner = document.getElementById('clip-download-banner');
-      if (clipBanner) clipBanner.style.display = 'none';
+      if (!silent) {
+        editingTurnIndex = null;
+        showStudioAddTagForm = false;
+        clearHighlightSelection();
+        showTxToast('', false);
+        const clipBanner = document.getElementById('clip-download-banner');
+        if (clipBanner) clipBanner.style.display = 'none';
+      }
 
-      if (vaultData && Array.isArray(vaultData.recordings)) {
+      if (!silent && vaultData && Array.isArray(vaultData.recordings)) {
         renderVaultList(vaultData.recordings, vaultData.total_vault_recordings || vaultData.recordings.length);
       }
 
-      setLoading(true, 'Loading recording & multi-format transcripts…');
+      if (!silent) setLoading(true, 'Loading recording & multi-format transcripts…');
       try {
         const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(rid), { headers: authHeaders() });
         const data = await resp.json();
         if (!resp.ok) {
-          showToast(data.error || 'Could not load recording.', true);
+          if (!silent) showToast(data.error || 'Could not load recording.', true);
           return;
         }
         renderStudio(data);
       } catch (err) {
-        showToast('Error loading recording: ' + err, true);
+        if (!silent) showToast('Error loading recording: ' + err, true);
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
+      }
+    }
+
+    function renderStudioTags(studio) {
+      const bar = document.getElementById('studio-tags-bar');
+      if (!bar) return;
+      bar.innerHTML = '';
+      const ctags = Array.isArray(studio.content_tags) ? studio.content_tags : [];
+      ctags.forEach((tg) => {
+        const pill = document.createElement('span');
+        pill.className = 'studio-tag-pill mini-tag ' + tagCssClass(tg);
+        pill.title = 'Click to filter vault by "' + tg.label + '"';
+        const txt = document.createElement('span');
+        txt.textContent = tg.label;
+        txt.onclick = () => filterByTag(tg.id);
+        pill.appendChild(txt);
+        if (tg.category === 'custom') {
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.textContent = '×';
+          rm.title = 'Remove custom tag';
+          rm.onclick = (ev) => { ev.stopPropagation(); mutateStudioTags([], [tg.label]); };
+          pill.appendChild(rm);
+        }
+        bar.appendChild(pill);
+      });
+
+      if (showStudioAddTagForm) {
+        const form = document.createElement('form');
+        form.className = 'inline-label-form';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.placeholder = 'e.g. Exhibit A, Follow-up';
+        inp.autocomplete = 'off';
+        const addB = document.createElement('button');
+        addB.type = 'submit';
+        addB.className = 'primary xs';
+        addB.textContent = 'Save';
+        const cancelB = document.createElement('button');
+        cancelB.type = 'button';
+        cancelB.className = 'ghost xs';
+        cancelB.textContent = 'Cancel';
+        cancelB.onclick = () => { showStudioAddTagForm = false; renderStudioTags(studio); };
+        form.onsubmit = (ev) => {
+          ev.preventDefault();
+          const val = inp.value.trim();
+          if (!val) return;
+          showStudioAddTagForm = false;
+          mutateStudioTags([val], []);
+        };
+        form.appendChild(inp);
+        form.appendChild(addB);
+        form.appendChild(cancelB);
+        bar.appendChild(form);
+        setTimeout(() => inp.focus(), 10);
+      } else {
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'ghost xs';
+        addBtn.textContent = '+ Tag';
+        addBtn.onclick = () => { showStudioAddTagForm = true; renderStudioTags(studio); };
+        bar.appendChild(addBtn);
+      }
+    }
+
+    async function mutateStudioTags(addTags, removeTags) {
+      if (!selectedRecordingId) return;
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/tags', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ add_tags: addTags, remove_tags: removeTags }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) { showToast(data.error || 'Tag update failed.', true); return; }
+        if (data.studio) renderStudio(data.studio);
+        loadVaultList();
+      } catch (err) {
+        showToast('Tag update failed: ' + err, true);
+      }
+    }
+
+    async function triggerStudioTranscribe() {
+      if (!selectedRecordingId) return;
+      const profile = document.getElementById('studio-tx-profile')?.value || 'dual';
+      const btn = document.getElementById('studio-transcribe-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Starting GPU…'; }
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/transcribe', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ profile }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showTxToast(data.error || 'Could not start GPU transcription.', true);
+          if (btn) { btn.disabled = false; btn.textContent = 'Transcribe (GPU)'; }
+          return;
+        }
+        showTxToast('Local GPU transcription started (profile: ' + profile + ') — transcript & Court PDF/DOCX will sync automatically.', false);
+        loadVaultList();
+        selectRecording(selectedRecordingId, true);
+        refreshWatcherOverview();
+      } catch (err) {
+        showTxToast('Transcription request failed: ' + err, true);
+        if (btn) { btn.disabled = false; btn.textContent = 'Transcribe (GPU)'; }
       }
     }
 
@@ -1919,6 +2230,34 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         editStatus.textContent = 'Edited ' + formatTimestamp(studio.edited_at) + ' (' + (studio.correction_count || 0) + ' edit(s))';
       } else {
         editStatus.textContent = '';
+      }
+
+      // Content tags + Live Transcribing Note + GPU Transcribe Button
+      renderStudioTags(studio);
+      const txNote = document.getElementById('studio-transcribing-note');
+      const txNoteText = document.getElementById('studio-transcribing-note-text');
+      const txBtn = document.getElementById('studio-transcribe-btn');
+      const txActive = studio.transcribing;
+      if (txNote) {
+        if (txActive) {
+          txNote.classList.add('visible');
+          txNoteText.textContent =
+            'Currently being transcribed on local GPU (' + (txActive.stage || txActive.profile || 'dual') + ')' +
+            (txActive.elapsed_seconds ? (' · ' + formatCountdown(txActive.elapsed_seconds) + ' elapsed') : '') +
+            ' — Court PDF/DOCX and speaker turns will load automatically when complete.';
+        } else {
+          txNote.classList.remove('visible');
+        }
+      }
+      if (txBtn) {
+        const hasCourt = !!(studio.court && studio.court.has_job_court_files);
+        txBtn.disabled = !!txActive || !studio.has_audio || !studio.transcription_bridge_ready;
+        txBtn.textContent = txActive
+          ? 'Transcribing…'
+          : (hasCourt ? 'Re-Transcribe (GPU)' : 'Transcribe to Court (GPU)');
+        txBtn.title = !studio.transcription_bridge_ready
+          ? 'Install roshi-transcription-mcp to enable local GPU court transcription'
+          : 'Run local GPU diarization & Court PDF/DOCX generation';
       }
 
       // Audio source wiring
@@ -3037,8 +3376,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const stPill = document.getElementById('watcher-status-pill');
       const stText = document.getElementById('watcher-status-text');
       const togBtn = document.getElementById('watcher-toggle-btn');
+      const ivSel = document.getElementById('watcher-interval');
+      const ivVal = Math.round(Number(w.poll_interval_seconds || 30));
+      if (ivSel && Array.from(ivSel.options).some((o) => Number(o.value) === ivVal)) {
+        ivSel.value = String(ivVal);
+      }
       stPill.className = 'pill ' + (running ? 'live' : 'idle');
-      stText.textContent = running ? ('LIVE · ' + Math.round(w.poll_interval_seconds || 30) + 's') : 'PAUSED';
+      stText.textContent = running ? ('LIVE · ' + formatIntervalShort(ivVal)) : 'PAUSED';
       togBtn.textContent = running ? 'Stop Auto-Sync' : 'Start Live Auto-Sync';
       togBtn.className = running ? 'danger sm' : 'green sm';
 
@@ -3239,10 +3583,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         vaultOnly.forEach((src) => {
           const row = document.createElement('div');
           row.className = 'account-row';
+          const fCnt = Number(src.count || 0);
           row.innerHTML =
             '<div class="acct-main">' +
               '<div class="acct-title"><span class="acct-alias">' + escapeHtml(src.account) + '</span>' +
-              '<span class="mini-tag">' + Number(src.count || 0) + ' vaulted files</span></div>' +
+              '<span class="mini-tag">' + fCnt + ' vaulted ' + (fCnt === 1 ? 'file' : 'files') + '</span></div>' +
               '<div class="acct-meta"><span>Sources: ' + escapeHtml((src.sources || []).join(', ') || 'vault') + '</span>' +
               '<span>Not connected for live auto-sync</span></div>' +
             '</div>';
@@ -3305,6 +3650,24 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    async function onWatcherIntervalChange() {
+      const running = !!(lastWatcherData && lastWatcherData.watcher && lastWatcherData.watcher.running);
+      if (!running) return;
+      const interval = Number(document.getElementById('watcher-interval')?.value || 30);
+      try {
+        const resp = await fetch('/api/v1/watcher', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ action: 'start', poll_interval_seconds: interval, ensure_auto_sync_rule: true }),
+        });
+        const data = await resp.json();
+        if (resp.ok) {
+          renderWatcherOverview(data);
+          showWatcherToast(data.message || ('Updated poll interval to every ' + formatIntervalShort(interval) + '.'), false);
+        }
+      } catch {}
+    }
+
     function updateWatcherCountdownTick() {
       if (!watcherNextPollEpoch) return;
       const remMs = Math.max(0, watcherNextPollEpoch - Date.now());
@@ -3313,7 +3676,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const bar = document.getElementById('watcher-countdown-bar');
       if (lbl) {
         lbl.textContent = remSec > 0
-          ? ('Live Auto-Sync Active — Next cloud check in ' + remSec + 's')
+          ? ('Live Auto-Sync Active — Next cloud check in ' + formatCountdown(remSec))
           : 'Live Auto-Sync Active — Checking Google Recorder now…';
       }
       if (bar) {

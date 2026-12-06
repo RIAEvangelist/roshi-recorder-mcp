@@ -486,6 +486,8 @@ class HostingManager:
         self._sync_job_lock = threading.Lock()
         self._activity_feed: list[dict[str, Any]] = []
         self._activity_lock = threading.Lock()
+        self._transcribe_jobs: dict[str, dict[str, Any]] = {}
+        self._transcribe_lock = threading.Lock()
 
     def wait_for_rebind(self, timeout: float = 3.0) -> bool:
         """Wait until any in-flight background bind-host switch completes."""
@@ -610,31 +612,62 @@ class HostingManager:
         out.sort(key=lambda item: (-item["count"], item["account"].lower()))
         return out
 
+    def _get_active_transcription_for(self, recording_id: str, transcript_dir: str = "") -> dict[str, Any] | None:
+        from .content_tags import read_transcribing_marker
+
+        with self._transcribe_lock:
+            job = self._transcribe_jobs.get(recording_id)
+            if job and job.get("status") == "running":
+                snap = dict(job)
+                if snap.get("started_epoch"):
+                    snap["elapsed_seconds"] = max(0, int(time.time() - float(snap["started_epoch"])))
+                return snap
+        return read_transcribing_marker(transcript_dir)
+
+    def _vault_transcript_snippets(self, vault: Any) -> dict[str, str]:
+        """Load first 4500 chars of each recording's transcript_text in one fast SQLite query."""
+        out: dict[str, str] = {}
+        try:
+            with vault._connect() as conn:
+                for rid, txt in conn.execute("SELECT recording_id, SUBSTR(transcript_text, 1, 4500) FROM recordings"):
+                    if rid:
+                        out[str(rid)] = str(txt or "")
+        except Exception:
+            pass
+        return out
+
     def list_vault_recordings(
         self,
         *,
         q: str = "",
         account: str = "",
         source: str = "",
+        tag: str = "",
         limit: int = 300,
         offset: int = 0,
     ) -> dict[str, Any]:
+        from .content_tags import classify_recording_tags
+
         vault = self._vault()
         stats = vault.stats()
         account_counts = self._vault_account_counts(vault)
         connected_aliases = {p.alias.lower() for p in self._account_store().list_accounts()}
+        connected_emails = {str(p.email or "").lower() for p in self._account_store().list_accounts() if p.email}
+        connected_locals = {e.split("@", 1)[0] for e in connected_emails if "@" in e}
+        snippets = self._vault_transcript_snippets(vault)
 
         lim = max(1, min(int(limit or 300), 1000))
         off = max(0, int(offset or 0))
         query = str(q or "").strip()
         acct_filter = str(account or "").strip() or None
         src_filter = str(source or "").strip() or None
+        tag_filter = str(tag or "").strip().lower()
 
         if query:
             items = vault.search_vault(
                 query,
                 account=acct_filter,
-                limit=lim,
+                limit=max(lim, 500),
             )
             if src_filter:
                 items = [it for it in items if str(it.get("source") or "") == src_filter]
@@ -643,43 +676,239 @@ class HostingManager:
                 account=acct_filter,
                 source=src_filter,
                 include_deleted_remotely=True,
-                limit=lim,
-                offset=off,
+                limit=max(lim, 1000) if tag_filter else lim,
+                offset=0 if tag_filter else off,
             )
 
-        enriched: list[dict[str, Any]] = []
+        tag_buckets: dict[str, dict[str, Any]] = {}
+        active_transcriptions: list[dict[str, Any]] = []
+        enriched_all: list[dict[str, Any]] = []
+
         for it in items:
             rid = str(it.get("recording_id") or "")
             audio_p = str(it.get("audio_path") or "")
             tjson_p = str(it.get("transcript_json_path") or "")
+            tdir_p = str(it.get("transcript_dir") or "")
             job_p = str(it.get("transcription_job_dir") or "")
             has_audio = bool(audio_p and Path(audio_p).is_file())
             has_transcript = bool(tjson_p and Path(tjson_p).is_file())
             has_court_job = bool(job_p and Path(job_p).is_dir())
+            tx_active = self._get_active_transcription_for(rid, tdir_p)
+            if tx_active:
+                active_transcriptions.append(
+                    {
+                        "recording_id": rid,
+                        "title": str(it.get("title") or rid),
+                        "profile": str(tx_active.get("profile") or "dual"),
+                        "stage": str(tx_active.get("stage") or "transcribing"),
+                        "started_at": str(tx_active.get("started_at") or ""),
+                        "elapsed_seconds": int(tx_active.get("elapsed_seconds") or 0),
+                    }
+                )
+            ctags = classify_recording_tags(
+                it,
+                transcript_text=snippets.get(rid, ""),
+                active_transcription=tx_active,
+            )
+            for tg in ctags:
+                b = tag_buckets.setdefault(
+                    tg["id"],
+                    {"id": tg["id"], "label": tg["label"], "category": tg["category"], "count": 0},
+                )
+                b["count"] += 1
+
+            acct_low = str(it.get("account") or "").lower()
             entry = dict(it)
             entry["has_audio"] = has_audio
             entry["has_transcript"] = has_transcript
             entry["has_court_job"] = has_court_job
+            entry["transcribing"] = tx_active
+            entry["content_tags"] = ctags
             entry["audio_url"] = f"/api/v1/vault/audio/{urllib.parse.quote(rid, safe='')}" if has_audio else ""
-            entry["account_connected"] = str(it.get("account") or "").lower() in connected_aliases
-            enriched.append(entry)
+            entry["account_connected"] = (
+                acct_low in connected_aliases or acct_low in connected_emails or acct_low in connected_locals
+            )
+            enriched_all.append(entry)
+
+        if tag_filter:
+            enriched = [
+                e for e in enriched_all if any(t["id"] == tag_filter for t in e.get("content_tags", []))
+            ][off : off + lim]
+        else:
+            enriched = enriched_all[:lim]
+
+        cat_order = {"transcribing": 0, "topic": 1, "custom": 2, "audio_event": 3, "format": 4, "status": 5}
+        tag_counts = sorted(
+            tag_buckets.values(),
+            key=lambda item: (cat_order.get(item["category"], 9), -item["count"], item["label"].lower()),
+        )
 
         return {
             "status": "ok",
             "query": query,
             "account": acct_filter or "",
             "source": src_filter or "",
+            "tag": tag_filter,
             "count": len(enriched),
             "total_vault_recordings": stats.get("total_recordings", len(enriched)),
             "stats": stats,
             "account_counts": account_counts,
+            "tag_counts": tag_counts,
+            "active_transcriptions": active_transcriptions,
             "recordings": enriched,
         }
 
     def get_vault_recording_studio(self, recording_id: str) -> dict[str, Any]:
+        from .content_tags import classify_recording_tags
+        from .sync import detect_transcription_mcp
         from .transcript_editor import load_recording_studio_payload
 
-        return load_recording_studio_payload(self._vault(), self._policy(), recording_id)
+        vault = self._vault()
+        pol = self._policy()
+        payload = load_recording_studio_payload(vault, pol, recording_id)
+        rec = payload.get("recording") or {}
+        rid = str(rec.get("recording_id") or recording_id)
+        tx_active = self._get_active_transcription_for(rid, str(rec.get("transcript_dir") or ""))
+        plain_text = " ".join(str(t.get("text") or "") for t in (payload.get("turns") or []))
+        payload["transcribing"] = tx_active
+        payload["content_tags"] = classify_recording_tags(
+            rec,
+            transcript_text=plain_text,
+            active_transcription=tx_active,
+            edited=bool(payload.get("correction_count")),
+        )
+        payload["transcription_bridge_ready"] = bool(detect_transcription_mcp().get("installed"))
+        return payload
+
+    def update_vault_recording_tags(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        vault = self._vault()
+        pol = self._policy()
+        raw = vault.get_recording_raw(recording_id)
+        if not raw:
+            raise LookupError(f"Recording {recording_id!r} not found in vault.")
+        pub = vault._row_to_public(raw)
+        pol.ensure_recording_allowed(
+            account=pub.get("account"),
+            recording_id=pub.get("recording_id"),
+            title=pub.get("title"),
+            labels=pub.get("labels", []) + pub.get("local_tags", []),
+            transcript_text=raw.get("transcript_text", ""),
+        )
+        add_tags = [str(x).strip() for x in (body.get("add_tags") or []) if str(x).strip()]
+        remove_tags = [str(x).strip() for x in (body.get("remove_tags") or []) if str(x).strip()]
+        vault.update_local_metadata(raw["recording_id"], add_tags=add_tags or None, remove_tags=remove_tags or None)
+        return {
+            "status": "ok",
+            "recording_id": raw["recording_id"],
+            "studio": self.get_vault_recording_studio(raw["recording_id"]),
+        }
+
+    def start_transcribe_recording_job(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .content_tags import clear_transcribing_marker, write_transcribing_marker
+        from .sync import detect_transcription_mcp, transcribe_vault_recording
+
+        vault = self._vault()
+        pol = self._policy()
+        raw = vault.get_recording_raw(recording_id)
+        if not raw:
+            raise LookupError(f"Recording {recording_id!r} not found in vault.")
+        pub = vault._row_to_public(raw)
+        pol.ensure_recording_allowed(
+            account=pub.get("account"),
+            recording_id=pub.get("recording_id"),
+            title=pub.get("title"),
+            labels=pub.get("labels", []) + pub.get("local_tags", []),
+            transcript_text=raw.get("transcript_text", ""),
+        )
+        if not raw.get("audio_path") or not Path(raw["audio_path"]).is_file():
+            raise FileNotFoundError(f"Local audio file missing for {recording_id!r}.")
+        bridge = detect_transcription_mcp()
+        if not bridge.get("installed"):
+            raise RuntimeError(str(bridge.get("agent_instruction") or "roshi-transcription-mcp is not installed."))
+
+        rid = str(raw["recording_id"])
+        title = str(pub.get("title") or rid)
+        profile = str(body.get("profile") or "dual").strip().lower()
+        if profile not in ("fast", "dual", "court"):
+            profile = "dual"
+        label_style = str(body.get("label_style") or "court_standard").strip()
+
+        with self._transcribe_lock:
+            existing = self._transcribe_jobs.get(rid)
+            if existing and existing.get("status") == "running":
+                return {"status": "already_running", "job": dict(existing)}
+            job = {
+                "recording_id": rid,
+                "title": title,
+                "status": "running",
+                "profile": profile,
+                "stage": f"GPU diarization & ASR ({profile})",
+                "started_at": _utc_now_iso(),
+                "started_epoch": time.time(),
+                "finished_at": "",
+                "error": "",
+            }
+            self._transcribe_jobs[rid] = job
+
+        write_transcribing_marker(
+            raw.get("transcript_dir") or "",
+            recording_id=rid,
+            title=title,
+            profile=profile,
+            stage=job["stage"],
+        )
+        self._record_activity(
+            "transcribe",
+            f"Transcribing: {title}",
+            account=str(pub.get("account") or ""),
+            detail=f"Started local GPU transcription (profile: {profile})",
+            status="new",
+        )
+
+        def _worker() -> None:
+            try:
+                res = transcribe_vault_recording(
+                    self._vault(),
+                    rid,
+                    profile=profile,
+                    label_style=label_style,
+                    update_vault_transcript=True,
+                )
+                with self._transcribe_lock:
+                    entry = self._transcribe_jobs.get(rid)
+                    if entry:
+                        entry["status"] = "completed"
+                        entry["stage"] = "completed"
+                        entry["finished_at"] = _utc_now_iso()
+                        entry["job_dir"] = str(res.get("job_dir") or "")
+                self._record_activity(
+                    "transcribe",
+                    f"Transcription ready: {title}",
+                    account=str(pub.get("account") or ""),
+                    detail="Court PDF/DOCX/MD/TXT & speaker diarization synced to vault",
+                    status="ok",
+                )
+            except Exception as exc:
+                safe_err = _sanitize_error_text(str(exc)) or "Transcription failed"
+                with self._transcribe_lock:
+                    entry = self._transcribe_jobs.get(rid)
+                    if entry:
+                        entry["status"] = "failed"
+                        entry["stage"] = "failed"
+                        entry["error"] = safe_err
+                        entry["finished_at"] = _utc_now_iso()
+                self._record_activity(
+                    "error",
+                    f"Transcription failed: {title}",
+                    account=str(pub.get("account") or ""),
+                    detail=safe_err,
+                    status="error",
+                )
+            finally:
+                clear_transcribing_marker(raw.get("transcript_dir") or "")
+
+        threading.Thread(target=_worker, daemon=True, name=f"{SERVICE_ID}-transcribe-{rid[:8]}").start()
+        return {"status": "started", "job": dict(job)}
 
     def edit_vault_recording_transcript(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
         from .transcript_editor import edit_and_sync_transcript
@@ -968,16 +1197,25 @@ class HostingManager:
                         cooldown_seconds=5.0,
                         enabled=True,
                     )
+            if watcher.status().get("running") and abs(float(watcher.status().get("poll_interval_seconds", 0)) - interval) > 0.5:
+                watcher.stop()
             watcher.start(poll_interval_seconds=interval, account=acct)
+            iv_sec = int(max(5, interval))
+            if iv_sec >= 3600 and iv_sec % 3600 == 0:
+                iv_label = f"{iv_sec // 3600}h"
+            elif iv_sec >= 60 and iv_sec % 60 == 0:
+                iv_label = f"{iv_sec // 60}m"
+            else:
+                iv_label = f"{iv_sec}s"
             self._record_activity(
                 "watcher",
                 "Live Auto-Sync started",
                 account=acct or "all accounts",
-                detail=f"Polling every {int(max(5, interval))}s for new or updated recordings",
+                detail=f"Polling every {iv_label} for new or updated recordings",
                 status="live",
             )
             res = self.watcher_overview_payload()
-            res["message"] = f"Live auto-sync watcher started (polling every {int(max(5, interval))}s)."
+            res["message"] = f"Live auto-sync watcher started (polling every {iv_label})."
             return res
 
         if action == "stop":
@@ -1826,6 +2064,7 @@ class HostingManager:
                             q=(qs.get("q") or [""])[0],
                             account=(qs.get("account") or [""])[0],
                             source=(qs.get("source") or [""])[0],
+                            tag=(qs.get("tag") or [""])[0],
                             limit=int((qs.get("limit") or ["300"])[0]),
                             offset=int((qs.get("offset") or ["0"])[0]),
                         )
@@ -2097,7 +2336,12 @@ class HostingManager:
                         self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
                     return
 
-                if path.startswith("/api/v1/vault/recordings/") and (path.endswith("/edit") or path.endswith("/clip")):
+                if path.startswith("/api/v1/vault/recordings/") and (
+                    path.endswith("/edit")
+                    or path.endswith("/clip")
+                    or path.endswith("/tags")
+                    or path.endswith("/transcribe")
+                ):
                     if not is_loopback_request(self.client_address[0], self.headers):
                         self._send_json(
                             {"status": "error", "error": f"{path} is strictly restricted to loopback requests."},
@@ -2109,18 +2353,22 @@ class HostingManager:
                     except Exception as exc:
                         self._send_json({"status": "error", "error": f"Invalid JSON payload: {exc}"}, status=400)
                         return
-                    is_edit = path.endswith("/edit")
-                    suffix_len = len("/edit") if is_edit else len("/clip")
-                    rid = urllib.parse.unquote(path[len("/api/v1/vault/recordings/") : -suffix_len]).strip("/")
+                    action_suffix = path.rsplit("/", 1)[-1]
+                    rid = urllib.parse.unquote(
+                        path[len("/api/v1/vault/recordings/") : -(len(action_suffix) + 1)]
+                    ).strip("/")
                     if not rid or "/" in rid:
                         self._send_json({"status": "error", "error": "Invalid recording ID."}, status=400)
                         return
                     try:
-                        res = (
-                            mgr.edit_vault_recording_transcript(rid, body)
-                            if is_edit
-                            else mgr.clip_vault_recording(rid, body)
-                        )
+                        if action_suffix == "edit":
+                            res = mgr.edit_vault_recording_transcript(rid, body)
+                        elif action_suffix == "clip":
+                            res = mgr.clip_vault_recording(rid, body)
+                        elif action_suffix == "tags":
+                            res = mgr.update_vault_recording_tags(rid, body)
+                        else:
+                            res = mgr.start_transcribe_recording_job(rid, body)
                         self._send_json(res, status=200)
                     except PermissionError as exc:
                         self._send_json({"status": "error", "error": str(exc)}, status=403)
@@ -2128,6 +2376,8 @@ class HostingManager:
                         self._send_json({"status": "error", "error": str(exc)}, status=404)
                     except ValueError as exc:
                         self._send_json({"status": "error", "error": str(exc)}, status=400)
+                    except RuntimeError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=409)
                     except Exception as exc:
                         self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
                     return
