@@ -439,983 +439,18 @@ def _render_install_widget() -> str:
 
 
 def render_dashboard_html() -> str:
-    """Render the crisp midnight-navy / gold / cyan Sanctuary Status & Hosting Dashboard."""
-    title_esc = _html.escape(SERVICE_NAME)
-    sub_esc = _html.escape(SERVICE_SUBTITLE)
-    host_esc = _html.escape(LOCAL_HOSTNAME)
-    canon_esc = _html.escape(CANONICAL_URL)
-    sm_esc = _html.escape(SERVER_MANAGER_URL.rstrip("/") + "/")
-    cli_esc = _html.escape(CLI_NAME)
-    ver_esc = _html.escape(__version__)
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{title_esc} — Sanctuary Status &amp; Hosting</title>
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" type="image/png" href="/assets/logo.png">
-  <meta name="theme-color" content="#08101c">
-  <style>
-    :root {{
-      --bg: #08101c;
-      --surface: #0f1b2e;
-      --surface-2: #14243d;
-      --border: rgba(212, 168, 83, 0.24);
-      --border-cyan: rgba(56, 189, 248, 0.28);
-      --gold: #d4a853;
-      --gold-soft: rgba(212, 168, 83, 0.16);
-      --cyan: #38bdf8;
-      --cyan-soft: rgba(56, 189, 248, 0.14);
-      --emerald: #34d399;
-      --emerald-soft: rgba(52, 211, 153, 0.14);
-      --amber: #fbbf24;
-      --amber-soft: rgba(251, 191, 36, 0.16);
-      --danger: #f87171;
-      --text: #e6eef8;
-      --muted: #93a7c2;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      min-height: 100vh;
-      font-family: var(--sans);
-      color: var(--text);
-      background:
-        radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.10), transparent 36%),
-        radial-gradient(circle at 86% 6%, rgba(212, 168, 83, 0.12), transparent 34%),
-        var(--bg);
-      padding: 24px 18px 48px;
-    }}
-    .wrap {{ max-width: 1040px; margin: 0 auto; }}
-    .topbar {{
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 16px; padding: 18px 22px; border-radius: 16px;
-      background: linear-gradient(145deg, rgba(15,27,46,0.95), rgba(10,19,34,0.95));
-      border: 1px solid var(--border);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
-      margin-bottom: 20px;
-    }}
-    .brand {{ display: flex; align-items: center; gap: 14px; }}
-    .brand img {{ width: 52px; height: 52px; object-fit: contain; }}
-    .brand h1 {{ margin: 0; font-size: 1.35rem; color: #fff; letter-spacing: 0.01em; }}
-    .brand .sub {{ margin-top: 3px; font-size: 0.88rem; color: var(--muted); }}
-    .badges {{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }}
-    .pill {{
-      display: inline-flex; align-items: center; gap: 7px;
-      padding: 6px 13px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
-      letter-spacing: 0.05em; text-transform: uppercase; border: 1px solid transparent;
-    }}
-    .pill.local {{ background: var(--emerald-soft); color: var(--emerald); border-color: rgba(52,211,153,0.4); }}
-    .pill.intranet {{ background: var(--amber-soft); color: var(--amber); border-color: rgba(251,191,36,0.45); }}
-    .pill.ver {{ background: var(--gold-soft); color: var(--gold); border-color: var(--border); }}
-    .dot {{ width: 8px; height: 8px; border-radius: 50%; background: currentColor; }}
+    """Render the Sanctuary Vault and Transcript Studio Dashboard."""
+    from .dashboard_studio import render_studio_dashboard_html
 
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-bottom: 18px; }}
-    .card {{
-      background: rgba(15, 27, 46, 0.92);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px 22px;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
-    }}
-    .card h2 {{
-      margin: 0 0 14px; font-size: 1.02rem; color: var(--gold);
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    }}
-    .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }}
-    .kpi {{
-      background: var(--surface-2); border: 1px solid rgba(255,255,255,0.06);
-      border-radius: 12px; padding: 12px 13px;
-    }}
-    .kpi .k {{ font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
-    .kpi .v {{ margin-top: 4px; font-size: 1.15rem; font-weight: 700; color: #fff; word-break: break-word; }}
-
-    .row {{ display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; }}
-    .mono {{ font-family: var(--mono); font-size: 0.86rem; color: var(--cyan); word-break: break-all; }}
-    a {{ color: var(--cyan); text-decoration: none; }}
-    a:hover {{ text-decoration: underline; }}
-
-    button {{
-      appearance: none; border: 1px solid var(--border); border-radius: 10px;
-      padding: 9px 15px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
-      color: #fff; background: var(--surface-2); transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
-    }}
-    button:hover {{ border-color: var(--gold); background: #1a3052; }}
-    button:active {{ transform: translateY(1px); }}
-    button.primary {{
-      background: linear-gradient(135deg, #d4a853, #b58732); color: #08101c; border-color: #e6be6c;
-    }}
-    button.primary:hover {{ background: linear-gradient(135deg, #e2b862, #c7963b); }}
-    button.cyan {{
-      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(14,116,144,0.32));
-      border-color: var(--border-cyan); color: #e0f2fe;
-    }}
-    button.danger {{
-      background: rgba(248, 113, 113, 0.12);
-      border-color: rgba(248, 113, 113, 0.38); color: #fecaca;
-    }}
-    button.danger:hover {{ background: rgba(248, 113, 113, 0.22); border-color: var(--danger); }}
-    button.sm {{ padding: 6px 10px; font-size: 0.78rem; }}
-    button:disabled {{ opacity: 0.55; cursor: not-allowed; }}
-
-    /* Multi-Account Manager Card */
-    .accounts-list {{ display: flex; flex-direction: column; gap: 10px; }}
-    .account-row {{
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 12px; padding: 14px 16px; border-radius: 13px;
-      background: var(--surface-2); border: 1px solid rgba(56, 189, 248, 0.18);
-    }}
-    .account-row.is-default {{
-      border-color: rgba(212, 168, 83, 0.5);
-      box-shadow: 0 0 0 1px rgba(212, 168, 83, 0.14);
-    }}
-    .acct-main {{ display: flex; flex-direction: column; gap: 5px; min-width: 240px; flex: 1; }}
-    .acct-title {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }}
-    .acct-alias {{ font-weight: 700; font-size: 0.98rem; color: #fff; }}
-    .acct-email {{ font-size: 0.85rem; color: var(--cyan); font-family: var(--mono); }}
-    .acct-meta {{ font-size: 0.78rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }}
-    .badge-default {{
-      display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
-      font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
-      background: var(--gold-soft); color: var(--gold); border: 1px solid rgba(212, 168, 83, 0.55);
-    }}
-    .badge-profile {{
-      display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
-      font-size: 0.68rem; font-weight: 600;
-      background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.35);
-    }}
-    .acct-labels {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }}
-    .label-pill {{
-      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
-      font-size: 0.72rem; font-weight: 600; background: var(--cyan-soft); color: #bae6fd;
-      border: 1px solid var(--border-cyan);
-    }}
-    .label-pill button {{
-      border: none; background: transparent; color: #bae6fd; padding: 0 2px;
-      font-size: 0.82rem; line-height: 1; cursor: pointer;
-    }}
-    .label-pill button:hover {{ color: #fff; background: transparent; border: none; }}
-    .acct-actions {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }}
-    .inline-label-form {{
-      display: inline-flex; align-items: center; gap: 5px;
-    }}
-    .inline-label-form input {{
-      width: 120px; padding: 5px 8px; border-radius: 8px; font-size: 0.78rem;
-      border: 1px solid var(--border-cyan); background: #070e19; color: #fff;
-    }}
-    .accounts-empty {{
-      padding: 18px 16px; border-radius: 12px; background: rgba(7, 14, 25, 0.65);
-      border: 1px dashed var(--border); text-align: center;
-    }}
-
-    /* Connect Google Recorder Account Modal */
-    .modal-backdrop {{
-      display: none; position: fixed; inset: 0; z-index: 120;
-      background: rgba(4, 9, 18, 0.84); backdrop-filter: blur(8px);
-      align-items: center; justify-content: center; padding: 18px; overflow-y: auto;
-    }}
-    .modal-backdrop.open {{ display: flex; }}
-    .modal-card {{
-      width: 100%; max-width: 580px; border-radius: 18px; padding: 22px 24px;
-      background: linear-gradient(180deg, #101f36 0%, #0b1526 100%);
-      border: 1px solid rgba(212, 168, 83, 0.45);
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
-    }}
-    .modal-head {{ display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }}
-    .modal-head img {{ width: 50px; height: 50px; object-fit: contain; flex-shrink: 0; }}
-    .modal-head h2 {{ margin: 0; font-size: 1.18rem; color: var(--gold); }}
-    .modal-head p {{ margin: 3px 0 0; font-size: 0.84rem; color: var(--muted); }}
-    .modal-note {{
-      background: rgba(6, 13, 24, 0.78); border: 1px solid var(--border-cyan);
-      border-radius: 12px; padding: 11px 13px; font-size: 0.82rem; line-height: 1.5;
-      color: var(--muted); margin-bottom: 14px;
-    }}
-    .modal-note strong {{ color: var(--text); }}
-    .modal-note code {{ color: var(--gold); font-family: var(--mono); font-size: 0.78rem; }}
-    .form-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }}
-    .form-field {{ display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }}
-    .form-field label {{ font-size: 0.78rem; font-weight: 600; color: var(--gold); }}
-    .form-field input {{
-      padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
-      background: #070e19; color: #fff; font-size: 0.88rem;
-    }}
-    .form-field input:focus {{ outline: none; border-color: var(--cyan); }}
-    .check-row {{
-      display: flex; align-items: center; gap: 8px; margin: 6px 0 10px;
-      font-size: 0.85rem; color: var(--muted); cursor: pointer;
-    }}
-    .modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 14px; }}
-
-    .url-list {{ list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 8px; }}
-    .url-item {{
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      background: var(--surface-2); border: 1px solid rgba(56,189,248,0.18);
-      border-radius: 10px; padding: 8px 12px;
-    }}
-    .codebox {{
-      background: #060c16; border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 10px; padding: 11px 13px; font-family: var(--mono);
-      font-size: 0.80rem; color: #cbd5e1; overflow-x: auto; white-space: pre-wrap; margin: 8px 0 0;
-    }}
-    .muted {{ color: var(--muted); font-size: 0.86rem; line-height: 1.5; }}
-    .toast {{
-      margin-top: 10px; font-size: 0.84rem; min-height: 20px; color: var(--emerald);
-    }}
-    .toast.err {{ color: var(--danger); }}
-    .token-box {{
-      margin-top: 10px; padding: 10px 12px; border-radius: 10px;
-      background: rgba(212, 168, 83, 0.1); border: 1px dashed var(--gold);
-      display: none; align-items: center; justify-content: space-between; gap: 10px;
-    }}
-    .auth-gate {{
-      display: none; margin-bottom: 18px; border-color: rgba(251, 191, 36, 0.45);
-      background: rgba(24, 34, 54, 0.96);
-    }}
-    .auth-gate input {{
-      flex: 1; min-width: 220px; padding: 9px 12px; border-radius: 9px;
-      border: 1px solid var(--border); background: #070e19; color: #fff; font-family: var(--mono);
-    }}
-
-    /* Zen Mokugyo & Mallet Loader */
-    .mokugyo-loader {{
-      display: none; align-items: center; gap: 12px; padding: 10px 14px;
-      border-radius: 12px; background: rgba(15,27,46,0.92); border: 1px solid var(--border);
-      margin-bottom: 16px;
-    }}
-    .mokugyo-loader.active {{ display: inline-flex; }}
-    .mokugyo-stage {{ position: relative; width: 48px; height: 42px; flex-shrink: 0; }}
-    .mokugyo-body {{
-      position: absolute; bottom: 0; left: 4px; width: 38px; height: 30px; object-fit: contain;
-      animation: mokugyoPulse 1.1s ease-in-out infinite;
-    }}
-    .mokugyo-mallet {{
-      position: absolute; top: 0; right: 0; width: 32px; height: 26px; object-fit: contain;
-      transform-origin: 82% 82%;
-      animation: malletTap 1.1s ease-in-out infinite;
-    }}
-    .mokugyo-ripple {{
-      position: absolute; top: 6px; left: 10px; width: 24px; height: 24px; border-radius: 50%;
-      border: 1.5px solid var(--gold); opacity: 0; animation: mokugyoRipple 1.1s ease-out infinite;
-    }}
-    .mokugyo-ripple.r2 {{ border-color: var(--cyan); animation-delay: 0.14s; }}
-    @keyframes malletTap {{
-      0%, 100% {{ transform: rotate(16deg); }}
-      45% {{ transform: rotate(-16deg); }}
-      60% {{ transform: rotate(6deg); }}
-    }}
-    @keyframes mokugyoPulse {{
-      0%, 42%, 100% {{ transform: scale(1); filter: drop-shadow(0 0 0 rgba(212,168,83,0)); }}
-      48% {{ transform: scale(1.05, 0.96); filter: drop-shadow(0 0 8px rgba(56,189,248,0.55)); }}
-    }}
-    @keyframes mokugyoRipple {{
-      0%, 38% {{ transform: scale(0.4); opacity: 0; }}
-      45% {{ opacity: 0.85; }}
-      100% {{ transform: scale(1.85); opacity: 0; }}
-    }}
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="topbar">
-      <div class="brand">
-        <img src="/assets/logo.png" alt="{title_esc}" onerror="this.style.display='none'">
-        <div>
-          <h1>{title_esc}</h1>
-          <div class="sub">{sub_esc}</div>
-        </div>
-      </div>
-      <div class="badges">
-        <span id="exposure-pill" class="pill local"><span class="dot"></span><span id="exposure-label">LOCAL ONLY</span></span>
-        <span class="pill ver">v{ver_esc}</span>
-        <button type="button" class="sm" onclick="refreshState()">Refresh</button>
-      </div>
-    </div>
-
-    <div id="loader" class="mokugyo-loader active" aria-live="polite">
-      <div class="mokugyo-stage">
-        <img class="mokugyo-body" src="/assets/mokugyo.png" alt="">
-        <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="">
-      </div>
-      <div class="muted" id="loader-text">Syncing Sanctuary status…</div>
-    </div>
-
-    <div id="auth-gate" class="card auth-gate">
-      <h2>Intranet Bearer Authentication Required</h2>
-      <p class="muted">You are connecting from another device on the LAN. Paste your Bearer token (shown on the host machine via <code>{cli_esc} hosting status</code> or the local dashboard) to unlock controls.</p>
-      <div class="row">
-        <input id="lan-token-input" type="password" placeholder="rsh_..." autocomplete="off">
-        <button type="button" class="primary" onclick="saveLanToken()">Unlock Dashboard</button>
-      </div>
-    </div>
-
-    <div class="card" id="accounts-card" style="margin-bottom:18px;">
-      <h2>
-        <span>Connected Google Recorder Accounts</span>
-        <button type="button" class="primary sm" id="add-account-btn" onclick="openConnectModal()">+ Add Account</button>
-      </h2>
-      <p class="muted" style="margin:0 0 12px;">
-        Manage multiple Google Recorder accounts directly from your desktop app. Each account keeps its own isolated persistent Chrome/Edge profile so multiple accounts stay signed in simultaneously with silent headless auto-refresh.
-      </p>
-      <div id="accounts-job-loader" class="mokugyo-loader" aria-live="polite" style="margin-bottom:12px;">
-        <div class="mokugyo-stage">
-          <div class="mokugyo-ripple"></div>
-          <div class="mokugyo-ripple r2"></div>
-          <img class="mokugyo-body" src="/assets/mokugyo.png" alt="">
-          <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="">
-        </div>
-        <div class="muted" id="accounts-job-text">Connecting Google Recorder account…</div>
-      </div>
-      <div id="accounts-list" class="accounts-list">
-        <div class="muted">Loading connected accounts…</div>
-      </div>
-      <div id="accounts-toast" class="toast"></div>
-    </div>
-
-    <div class="grid">
-      <div class="card">
-        <h2>
-          <span>Hosting &amp; LAN Exposure</span>
-          <a class="muted" style="font-size:0.78rem" href="{sm_esc}">Server Manager ↗</a>
-        </h2>
-        <p class="muted" id="mode-desc">Defaulting to strict <strong>Local Only</strong> mode. Only this computer can connect.</p>
-        <div class="row" style="margin-top:14px;">
-          <button id="toggle-mode-btn" type="button" class="primary" onclick="toggleMode()">Enable Intranet Access</button>
-          <span class="muted">Canonical URL: <a class="mono" href="{canon_esc}">{canon_esc}</a></span>
-        </div>
-
-        <div id="lan-section" style="margin-top:14px; display:none;">
-          <div class="muted" style="font-weight:600; color:#fff;">Intranet (LAN) Access URLs</div>
-          <ul id="lan-urls" class="url-list"></ul>
-        </div>
-        <div id="status-toast" class="toast"></div>
-      </div>
-
-      <div class="card">
-        <h2>Bearer Token &amp; Auth Guard</h2>
-        <div class="kpis">
-          <div class="kpi"><div class="k">LAN Auth</div><div class="v" id="auth-req">Required</div></div>
-          <div class="kpi"><div class="k">Token Preview</div><div class="v mono" id="token-preview" style="font-size:0.95rem;">Not set</div></div>
-        </div>
-        <div class="row" style="margin-top:14px;">
-          <button type="button" class="cyan sm" onclick="revealToken()">Reveal Token (Local Only)</button>
-          <button type="button" class="sm" onclick="rotateToken()">Rotate Token</button>
-        </div>
-        <div id="revealed-box" class="token-box">
-          <span id="revealed-token" class="mono"></span>
-          <button type="button" class="sm" onclick="copyText(document.getElementById('revealed-token').textContent)">Copy</button>
-        </div>
-        <p class="muted" style="margin-top:10px;">Bearer authentication is enforced on all non-loopback requests whenever Intranet mode is enabled. Token reveal is strictly restricted to loopback.</p>
-      </div>
-    </div>
-
-    <div class="card" style="margin-bottom:18px;">
-      <h2>Sanctuary Runtime Summary <span class="muted" style="font-size:0.76rem; font-weight:400;">Safe telemetry · zero secrets or audio exposed</span></h2>
-      <div class="kpis" id="summary-kpis">
-        <div class="kpi"><div class="k">Accounts</div><div class="v" id="sum-accounts">—</div></div>
-        <div class="kpi"><div class="k">Vault Recordings</div><div class="v" id="sum-recordings">—</div></div>
-        <div class="kpi"><div class="k">Vault Size</div><div class="v" id="sum-size">—</div></div>
-        <div class="kpi"><div class="k">Privacy Lock</div><div class="v" id="sum-privacy">—</div></div>
-        <div class="kpi"><div class="k">Watcher Rules</div><div class="v" id="sum-watcher">—</div></div>
-        <div class="kpi"><div class="k">Transcription Bridge</div><div class="v" id="sum-bridge">—</div></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Multi-Device Connect Instructions</h2>
-      <p class="muted"><strong>1. Browser from another device on your LAN:</strong> Enable Intranet Access above, open one of the LAN URLs (or <span class="mono">{canon_esc}</span> via Roshi Server Manager), and paste your Bearer token when prompted.</p>
-      <p class="muted"><strong>2. API / Health check from a peer machine:</strong></p>
-      <div id="curl-snippet" class="codebox">curl -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" https://{host_esc}/api/v1/hosting</div>
-      <p class="muted" style="margin-top:12px;"><strong>3. Remote Streamable HTTP MCP client (Hermes, Codex, Claude, Cursor, Antigravity):</strong></p>
-      <div id="mcp-snippet" class="codebox">{cli_esc} hosting serve --mcp-http --intranet</div>
-    </div>
-  </div>
-
-  <div id="connect-account-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="connect-modal-title">
-    <div class="modal-card">
-      <div class="modal-head">
-        <img src="/assets/logo.png" alt="{title_esc}" onerror="this.style.display='none'">
-        <div>
-          <h2 id="connect-modal-title">Connect Google Recorder Account</h2>
-          <p>Sign in once via your isolated local Chrome/Edge profile.</p>
-        </div>
-      </div>
-      <div class="modal-note">
-        <strong>Isolated Multi-Account Profiles:</strong> Each account uses its own isolated persistent Chrome/Edge profile under <code>~/.roshi-recorder-mcp/accounts/&lt;alias&gt;/browser_profile/</code> so multiple Google accounts stay signed in simultaneously with silent headless auto-refresh. Session cookies remain strictly local and are never exposed to AI models.
-      </div>
-      <form id="connect-account-form" onsubmit="submitConnectAccount(event)">
-        <div class="form-grid">
-          <div class="form-field">
-            <label for="acct-alias-input">Account Alias</label>
-            <input id="acct-alias-input" type="text" placeholder="e.g. personal or work" autocomplete="off">
-          </div>
-          <div class="form-field">
-            <label for="acct-label-input">Optional Label</label>
-            <input id="acct-label-input" type="text" placeholder="e.g. personal / work" autocomplete="off">
-          </div>
-        </div>
-        <label class="check-row">
-          <input id="acct-default-checkbox" type="checkbox">
-          <span>Make this the <strong>default</strong> Google Recorder account</span>
-        </label>
-        <div id="connect-modal-loader" class="mokugyo-loader" aria-live="polite" style="margin-top:10px; margin-bottom:0;">
-          <div class="mokugyo-stage">
-            <div class="mokugyo-ripple"></div>
-            <div class="mokugyo-ripple r2"></div>
-            <img class="mokugyo-body" src="/assets/mokugyo.png" alt="">
-            <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="">
-          </div>
-          <div class="muted" id="connect-modal-loader-text">Waiting for interactive Google Recorder sign-in…</div>
-        </div>
-        <div id="connect-modal-status" class="toast"></div>
-        <div class="modal-actions">
-          <button type="button" id="connect-cancel-btn" onclick="closeConnectModal()">Cancel</button>
-          <button type="submit" id="connect-submit-btn" class="primary">Launch Browser Sign-In</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <script>
-    let currentState = null;
-    let accountPollTimer = null;
-    let trackedJobId = null;
-    let trackedJobStatus = null;
-    let labelInputAlias = null;
-
-    function getStoredToken() {{
-      try {{ return sessionStorage.getItem('roshi_recorder_token') || ''; }} catch {{ return ''; }}
-    }}
-    function setStoredToken(tok) {{
-      try {{
-        if (tok) sessionStorage.setItem('roshi_recorder_token', tok);
-        else sessionStorage.removeItem('roshi_recorder_token');
-      }} catch {{}}
-    }}
-    function authHeaders(extra) {{
-      const h = Object.assign({{}}, extra || {{}});
-      const tok = getStoredToken();
-      if (tok) h['Authorization'] = 'Bearer ' + tok;
-      return h;
-    }}
-    function setLoading(active, msg) {{
-      const el = document.getElementById('loader');
-      if (msg) document.getElementById('loader-text').textContent = msg;
-      el.classList.toggle('active', !!active);
-    }}
-    function showToast(msg, isErr) {{
-      const el = document.getElementById('status-toast');
-      el.textContent = msg || '';
-      el.className = 'toast' + (isErr ? ' err' : '');
-    }}
-    async function copyText(text) {{
-      try {{
-        await navigator.clipboard.writeText(text);
-        showToast('Copied to clipboard.', false);
-      }} catch {{
-        showToast('Copy failed — please select and copy manually.', true);
-      }}
-    }}
-    function saveLanToken() {{
-      const val = document.getElementById('lan-token-input').value.trim();
-      setStoredToken(val);
-      refreshState();
-    }}
-    function renderState(data) {{
-      currentState = data;
-      const isLan = data.mode === 'intranet';
-      const pill = document.getElementById('exposure-pill');
-      pill.className = 'pill ' + (isLan ? 'intranet' : 'local');
-      document.getElementById('exposure-label').textContent = isLan ? 'INTRANET (LAN)' : 'LOCAL ONLY';
-      document.getElementById('mode-desc').innerHTML = isLan
-        ? 'Serving on your <strong>private LAN (Intranet)</strong> with Bearer authentication enforced for non-loopback clients.'
-        : 'Defaulting to strict <strong>Local Only</strong> mode. Only this computer can connect.';
-      const btn = document.getElementById('toggle-mode-btn');
-      btn.textContent = isLan ? 'Switch to Local Only' : 'Enable Intranet Access';
-      btn.className = isLan ? 'cyan' : 'primary';
-
-      document.getElementById('auth-req').textContent = data.require_auth ? 'Required' : 'Optional';
-      document.getElementById('token-preview').textContent = data.token_preview || 'Not generated';
-
-      const lanSec = document.getElementById('lan-section');
-      const ul = document.getElementById('lan-urls');
-      ul.innerHTML = '';
-      if (isLan && Array.isArray(data.lan_urls) && data.lan_urls.length) {{
-        lanSec.style.display = 'block';
-        data.lan_urls.forEach((u) => {{
-          const li = document.createElement('li');
-          li.className = 'url-item';
-          const a = document.createElement('a');
-          a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.className = 'mono'; a.textContent = u;
-          const b = document.createElement('button');
-          b.type = 'button'; b.className = 'sm'; b.textContent = 'Copy';
-          b.onclick = () => copyText(u);
-          li.appendChild(a); li.appendChild(b); ul.appendChild(li);
-        }});
-        document.getElementById('curl-snippet').textContent =
-          'curl -H "Authorization: Bearer <YOUR_TOKEN>" ' + data.lan_urls[0] + 'api/v1/hosting';
-      }} else {{
-        lanSec.style.display = isLan ? 'block' : 'none';
-        if (isLan) {{
-          const li = document.createElement('li');
-          li.className = 'muted';
-          li.textContent = 'No RFC 1918 LAN IPv4 address detected on this host.';
-          ul.appendChild(li);
-        }}
-        document.getElementById('curl-snippet').textContent =
-          'curl -H "Authorization: Bearer <YOUR_TOKEN>" https://{host_esc}/api/v1/hosting';
-      }}
-
-      const s = data.summary || {{}};
-      document.getElementById('sum-accounts').textContent = String(s.accounts_count ?? 0) + (s.default_account ? ' (' + s.default_account + ')' : '');
-      document.getElementById('sum-recordings').textContent = String(s.vault_recordings ?? 0);
-      document.getElementById('sum-size').textContent = (s.vault_size_mb ?? 0) + ' MB';
-      document.getElementById('sum-privacy').textContent = s.privacy_locked ? 'Locked' : (s.redaction_enabled ? 'Redacting' : 'Standard');
-      document.getElementById('sum-watcher').textContent = String(s.watcher_rules ?? 0) + (s.watcher_running ? ' (active)' : '');
-      document.getElementById('sum-bridge').textContent = s.transcription_bridge_ready ? 'Ready' : 'Not installed';
-    }}
-    async function refreshState() {{
-      setLoading(true, 'Syncing Sanctuary status…');
-      try {{
-        const resp = await fetch('/api/v1/hosting', {{ headers: authHeaders() }});
-        if (resp.status === 401) {{
-          document.getElementById('auth-gate').style.display = 'block';
-          showToast('Bearer token required for LAN access.', true);
-          return;
-        }}
-        const data = await resp.json();
-        document.getElementById('auth-gate').style.display = 'none';
-        renderState(data);
-        refreshAccounts();
-      }} catch (err) {{
-        showToast('Could not reach hosting API: ' + err, true);
-      }} finally {{
-        setLoading(false);
-      }}
-    }}
-    function showAccountsToast(msg, isErr) {{
-      const el = document.getElementById('accounts-toast');
-      if (!el) return;
-      el.textContent = msg || '';
-      el.className = 'toast' + (isErr ? ' err' : '');
-    }}
-    function setModalStatus(msg, isErr) {{
-      const el = document.getElementById('connect-modal-status');
-      if (!el) return;
-      el.textContent = msg || '';
-      el.className = 'toast' + (isErr ? ' err' : '');
-    }}
-    function setAccountJobLoading(active, msg) {{
-      const cardLoader = document.getElementById('accounts-job-loader');
-      const cardText = document.getElementById('accounts-job-text');
-      const modalLoader = document.getElementById('connect-modal-loader');
-      const modalText = document.getElementById('connect-modal-loader-text');
-      if (msg) {{
-        if (cardText) cardText.textContent = msg;
-        if (modalText) modalText.textContent = msg;
-      }}
-      if (cardLoader) cardLoader.classList.toggle('active', !!active);
-      const modalOpen = document.getElementById('connect-account-modal')?.classList.contains('open');
-      if (modalLoader) modalLoader.classList.toggle('active', !!active && !!modalOpen);
-      const submitBtn = document.getElementById('connect-submit-btn');
-      if (submitBtn) submitBtn.disabled = !!active;
-    }}
-    function openConnectModal() {{
-      document.getElementById('acct-alias-input').value = '';
-      document.getElementById('acct-label-input').value = '';
-      document.getElementById('acct-default-checkbox').checked = false;
-      setModalStatus('', false);
-      document.getElementById('connect-account-modal').classList.add('open');
-      document.getElementById('acct-alias-input').focus();
-    }}
-    function closeConnectModal() {{
-      document.getElementById('connect-account-modal').classList.remove('open');
-      const modalLoader = document.getElementById('connect-modal-loader');
-      if (modalLoader) modalLoader.classList.remove('active');
-    }}
-    function formatTimestamp(ts) {{
-      if (!ts) return 'Never verified';
-      try {{
-        const d = new Date(ts);
-        if (!isNaN(d.getTime())) return d.toLocaleString();
-      }} catch {{}}
-      return String(ts);
-    }}
-    function renderAccounts(data) {{
-      const list = document.getElementById('accounts-list');
-      if (!list) return;
-      const accounts = Array.isArray(data.accounts) ? data.accounts : [];
-      list.innerHTML = '';
-
-      if (document.getElementById('sum-accounts')) {{
-        document.getElementById('sum-accounts').textContent =
-          String(accounts.length) + (data.default_account ? ' (' + data.default_account + ')' : '');
-      }}
-
-      if (!accounts.length) {{
-        const empty = document.createElement('div');
-        empty.className = 'accounts-empty';
-        const p = document.createElement('p');
-        p.className = 'muted';
-        p.style.margin = '0 0 10px';
-        p.textContent = 'No Google Recorder accounts connected yet. Click "+ Add Account" to sign in once in an isolated browser profile.';
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'primary sm';
-        btn.textContent = '+ Add Account';
-        btn.onclick = openConnectModal;
-        empty.appendChild(p);
-        empty.appendChild(btn);
-        list.appendChild(empty);
-        return;
-      }}
-
-      accounts.forEach((acct) => {{
-        const row = document.createElement('div');
-        row.className = 'account-row' + (acct.is_default ? ' is-default' : '');
-
-        const main = document.createElement('div');
-        main.className = 'acct-main';
-
-        const titleRow = document.createElement('div');
-        titleRow.className = 'acct-title';
-        const aliasSpan = document.createElement('span');
-        aliasSpan.className = 'acct-alias';
-        aliasSpan.textContent = acct.alias || 'default';
-        titleRow.appendChild(aliasSpan);
-        if (acct.is_default) {{
-          const defBadge = document.createElement('span');
-          defBadge.className = 'badge-default';
-          defBadge.textContent = 'DEFAULT';
-          titleRow.appendChild(defBadge);
-        }}
-        if (acct.has_browser_profile) {{
-          const profBadge = document.createElement('span');
-          profBadge.className = 'badge-profile';
-          profBadge.textContent = 'Isolated Profile';
-          titleRow.appendChild(profBadge);
-        }}
-        main.appendChild(titleRow);
-
-        const emailDiv = document.createElement('div');
-        emailDiv.className = 'acct-email';
-        emailDiv.textContent = acct.email || '(email pending verification)';
-        main.appendChild(emailDiv);
-
-        const metaDiv = document.createElement('div');
-        metaDiv.className = 'acct-meta';
-        const verSpan = document.createElement('span');
-        verSpan.textContent = 'Last verified: ' + formatTimestamp(acct.last_verified_at);
-        metaDiv.appendChild(verSpan);
-        if (acct.last_sync_at) {{
-          const syncSpan = document.createElement('span');
-          syncSpan.textContent = 'Last sync: ' + formatTimestamp(acct.last_sync_at);
-          metaDiv.appendChild(syncSpan);
-        }}
-        main.appendChild(metaDiv);
-
-        if (Array.isArray(acct.labels) && acct.labels.length) {{
-          const labelsDiv = document.createElement('div');
-          labelsDiv.className = 'acct-labels';
-          acct.labels.forEach((lbl) => {{
-            const pill = document.createElement('span');
-            pill.className = 'label-pill';
-            const txt = document.createElement('span');
-            txt.textContent = lbl;
-            const rmBtn = document.createElement('button');
-            rmBtn.type = 'button';
-            rmBtn.title = 'Remove label ' + lbl;
-            rmBtn.textContent = '×';
-            rmBtn.onclick = () => accountAction('remove_label', acct.alias, lbl);
-            pill.appendChild(txt);
-            pill.appendChild(rmBtn);
-            labelsDiv.appendChild(pill);
-          }});
-          main.appendChild(labelsDiv);
-        }}
-
-        const actions = document.createElement('div');
-        actions.className = 'acct-actions';
-
-        if (!acct.is_default) {{
-          const defBtn = document.createElement('button');
-          defBtn.type = 'button';
-          defBtn.className = 'sm';
-          defBtn.textContent = 'Make Default';
-          defBtn.onclick = () => accountAction('set_default', acct.alias);
-          actions.appendChild(defBtn);
-        }}
-
-        if (labelInputAlias === acct.alias) {{
-          const form = document.createElement('form');
-          form.className = 'inline-label-form';
-          const inp = document.createElement('input');
-          inp.type = 'text';
-          inp.placeholder = 'personal / work';
-          inp.autocomplete = 'off';
-          const saveBtn = document.createElement('button');
-          saveBtn.type = 'submit';
-          saveBtn.className = 'primary sm';
-          saveBtn.textContent = 'Add';
-          const cancelBtn = document.createElement('button');
-          cancelBtn.type = 'button';
-          cancelBtn.className = 'sm';
-          cancelBtn.textContent = 'Cancel';
-          cancelBtn.onclick = () => {{ labelInputAlias = null; refreshAccounts(); }};
-          form.onsubmit = (ev) => {{
-            ev.preventDefault();
-            const val = inp.value.trim();
-            if (!val) return;
-            labelInputAlias = null;
-            accountAction('add_label', acct.alias, val);
-          }};
-          form.appendChild(inp);
-          form.appendChild(saveBtn);
-          form.appendChild(cancelBtn);
-          actions.appendChild(form);
-          setTimeout(() => inp.focus(), 10);
-        }} else {{
-          const lblBtn = document.createElement('button');
-          lblBtn.type = 'button';
-          lblBtn.className = 'sm';
-          lblBtn.textContent = '+ Label';
-          lblBtn.onclick = () => {{ labelInputAlias = acct.alias; renderAccounts(data); }};
-          actions.appendChild(lblBtn);
-        }}
-
-        const refBtn = document.createElement('button');
-        refBtn.type = 'button';
-        refBtn.className = 'cyan sm';
-        refBtn.textContent = 'Silent Refresh';
-        refBtn.onclick = () => triggerSilentRefresh(acct.alias);
-        actions.appendChild(refBtn);
-
-        const rmBtn = document.createElement('button');
-        rmBtn.type = 'button';
-        rmBtn.className = 'danger sm';
-        rmBtn.textContent = 'Remove';
-        rmBtn.onclick = () => {{
-          if (window.confirm('Disconnect Google Recorder account "' + acct.alias + '"? Your local SHA-256 audio vault will NOT be deleted.')) {{
-            accountAction('remove', acct.alias);
-          }}
-        }};
-        actions.appendChild(rmBtn);
-
-        row.appendChild(main);
-        row.appendChild(actions);
-        list.appendChild(row);
-      }});
-    }}
-    function stopAccountPolling() {{
-      if (accountPollTimer) {{
-        clearInterval(accountPollTimer);
-        accountPollTimer = null;
-      }}
-    }}
-    function startAccountPolling() {{
-      if (accountPollTimer) return;
-      accountPollTimer = setInterval(() => refreshAccounts(true), 1200);
-    }}
-    function handleActiveJob(job) {{
-      if (!job) {{
-        setAccountJobLoading(false);
-        stopAccountPolling();
-        return;
-      }}
-      const isNewOrChanged = (job.job_id !== trackedJobId) || (job.status !== trackedJobStatus);
-      trackedJobId = job.job_id;
-      trackedJobStatus = job.status;
-      if (job.status === 'running') {{
-        setAccountJobLoading(true, job.message || 'Working on Google Recorder account…');
-        startAccountPolling();
-      }} else {{
-        setAccountJobLoading(false);
-        stopAccountPolling();
-        if (isNewOrChanged) {{
-          if (job.status === 'completed') {{
-            showAccountsToast(job.message || 'Account updated successfully.', false);
-            setModalStatus(job.message || 'Account connected!', false);
-            if (job.kind === 'connect') {{
-              setTimeout(closeConnectModal, 600);
-            }}
-          }} else if (job.status === 'failed') {{
-            const errMsg = job.message || job.error || 'Account operation failed.';
-            showAccountsToast(errMsg, true);
-            setModalStatus(errMsg, true);
-          }}
-        }}
-      }}
-    }}
-    async function refreshAccounts(fromPoll) {{
-      try {{
-        const resp = await fetch('/api/v1/accounts', {{ headers: authHeaders() }});
-        if (!resp.ok) {{
-          if (!fromPoll && resp.status !== 401) {{
-            showAccountsToast('Could not load accounts (HTTP ' + resp.status + ').', true);
-          }}
-          return;
-        }}
-        const data = await resp.json();
-        renderAccounts(data);
-        handleActiveJob(data.active_job || null);
-      }} catch (err) {{
-        if (!fromPoll) showAccountsToast('Could not reach accounts API: ' + err, true);
-      }}
-    }}
-    async function submitConnectAccount(ev) {{
-      ev.preventDefault();
-      const alias = (document.getElementById('acct-alias-input').value || '').trim();
-      const label = (document.getElementById('acct-label-input').value || '').trim();
-      const makeDefault = !!document.getElementById('acct-default-checkbox').checked;
-      setModalStatus('', false);
-      setAccountJobLoading(true, 'Launching isolated Chrome/Edge sign-in window…');
-      try {{
-        const resp = await fetch('/api/v1/accounts/connect', {{
-          method: 'POST',
-          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
-          body: JSON.stringify({{ alias: alias, label: label, make_default: makeDefault, authuser: 0 }})
-        }});
-        const data = await resp.json();
-        if (!resp.ok) {{
-          setAccountJobLoading(false);
-          setModalStatus(data.error || 'Could not start browser sign-in.', true);
-          return;
-        }}
-        trackedJobId = data.job_id || null;
-        trackedJobStatus = 'running';
-        setModalStatus('Browser sign-in launched for "' + (data.alias || 'account') + '". Complete sign-in in the Chrome/Edge window…', false);
-        startAccountPolling();
-      }} catch (err) {{
-        setAccountJobLoading(false);
-        setModalStatus('Connect failed: ' + err, true);
-      }}
-    }}
-    async function triggerSilentRefresh(alias) {{
-      showAccountsToast('', false);
-      setAccountJobLoading(true, 'Silently refreshing session for "' + alias + '"…');
-      try {{
-        const resp = await fetch('/api/v1/accounts/refresh', {{
-          method: 'POST',
-          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
-          body: JSON.stringify({{ account: alias }})
-        }});
-        const data = await resp.json();
-        if (!resp.ok) {{
-          setAccountJobLoading(false);
-          showAccountsToast(data.error || 'Silent refresh failed.', true);
-          return;
-        }}
-        trackedJobId = data.job_id || null;
-        trackedJobStatus = 'running';
-        startAccountPolling();
-      }} catch (err) {{
-        setAccountJobLoading(false);
-        showAccountsToast('Silent refresh failed: ' + err, true);
-      }}
-    }}
-    async function accountAction(action, account, label) {{
-      showAccountsToast('', false);
-      try {{
-        const resp = await fetch('/api/v1/accounts/action', {{
-          method: 'POST',
-          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
-          body: JSON.stringify({{ action: action, account: account, label: label || '' }})
-        }});
-        const data = await resp.json();
-        if (!resp.ok) {{
-          showAccountsToast(data.error || 'Account action failed.', true);
-          return;
-        }}
-        renderAccounts(data);
-        if (action === 'set_default') showAccountsToast('Default account set to "' + account + '".', false);
-        else if (action === 'add_label') showAccountsToast('Added label "' + label + '" to "' + account + '".', false);
-        else if (action === 'remove_label') showAccountsToast('Removed label "' + label + '" from "' + account + '".', false);
-        else if (action === 'remove') showAccountsToast('Disconnected "' + account + '" (local vault audio preserved).', false);
-      }} catch (err) {{
-        showAccountsToast('Account action failed: ' + err, true);
-      }}
-    }}
-    async function toggleMode() {{
-      if (!currentState) return;
-      const targetAction = currentState.mode === 'intranet' ? 'disable_intranet' : 'enable_intranet';
-      setLoading(true, targetAction === 'enable_intranet' ? 'Enabling Intranet (LAN) access…' : 'Switching to Local Only…');
-      try {{
-        const resp = await fetch('/api/v1/hosting', {{
-          method: 'POST',
-          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
-          body: JSON.stringify({{ action: targetAction, require_auth: true }})
-        }});
-        const data = await resp.json();
-        if (!resp.ok) {{
-          showToast(data.error || 'Mode change failed.', true);
-          return;
-        }}
-        renderState(data);
-        showToast(targetAction === 'enable_intranet'
-          ? 'Intranet (LAN) access enabled with Bearer auth.'
-          : 'Switched back to strict Local Only mode.', false);
-      }} catch (err) {{
-        showToast('Mode switch failed: ' + err, true);
-      }} finally {{
-        setLoading(false);
-      }}
-    }}
-    async function revealToken() {{
-      setLoading(true, 'Requesting local loopback token reveal…');
-      try {{
-        const resp = await fetch('/api/v1/hosting', {{
-          method: 'POST',
-          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
-          body: JSON.stringify({{ action: 'reveal_token' }})
-        }});
-        const data = await resp.json();
-        if (!resp.ok) {{
-          showToast(data.error || 'Reveal denied.', true);
-          return;
-        }}
-        if (!data.bearer_token) {{
-          showToast('No token generated yet — enable Intranet Access or rotate token first.', false);
-          return;
-        }}
-        document.getElementById('revealed-token').textContent = data.bearer_token;
-        document.getElementById('revealed-box').style.display = 'flex';
-        showToast('Token revealed locally (never exposed to remote LAN clients).', false);
-      }} catch (err) {{
-        showToast('Reveal failed: ' + err, true);
-      }} finally {{
-        setLoading(false);
-      }}
-    }}
-    async function rotateToken() {{
-      setLoading(true, 'Rotating Bearer token…');
-      try {{
-        const resp = await fetch('/api/v1/hosting', {{
-          method: 'POST',
-          headers: authHeaders({{ 'Content-Type': 'application/json' }}),
-          body: JSON.stringify({{ action: 'rotate_token' }})
-        }});
-        const data = await resp.json();
-        if (!resp.ok) {{
-          showToast(data.error || 'Rotate failed.', true);
-          return;
-        }}
-        document.getElementById('revealed-box').style.display = 'none';
-        renderState(data);
-        showToast('Bearer token rotated. Click Reveal Token locally to view the new token.', false);
-      }} catch (err) {{
-        showToast('Rotate failed: ' + err, true);
-      }} finally {{
-        setLoading(false);
-      }}
-    }}
-    refreshState();
-  </script>
-""" + _render_install_widget() + """
-</body>
-</html>
-"""
+    return render_studio_dashboard_html(
+        service_name=SERVICE_NAME,
+        canonical_url=CANONICAL_URL,
+        local_hostname=LOCAL_HOSTNAME,
+        server_manager_url=SERVER_MANAGER_URL.rstrip("/") + "/",
+        cli_name=CLI_NAME,
+        version=__version__,
+        install_widget_html=_render_install_widget(),
+    )
 
 
 class _SanctuaryHTTPServer(ThreadingHTTPServer):
@@ -1430,9 +465,11 @@ class HostingManager:
         self,
         *,
         state_dir: Path | str | None = None,
+        vault_dir: Path | str | None = None,
         status_provider: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._state_dir = state_dir
+        self._vault_dir = Path(vault_dir) if vault_dir is not None else None
         self._status_provider = status_provider or (lambda: default_recorder_summary(self.state_dir))
         self._lock = threading.RLock()
         self._server: _SanctuaryHTTPServer | None = None
@@ -1444,6 +481,9 @@ class HostingManager:
         self._connect_jobs: dict[str, dict[str, Any]] = {}
         self._connect_jobs_lock = threading.Lock()
         self._latest_connect_job_id: str | None = None
+        self._watcher: Any = None
+        self._sync_job: dict[str, Any] | None = None
+        self._sync_job_lock = threading.Lock()
 
     def wait_for_rebind(self, timeout: float = 3.0) -> bool:
         """Wait until any in-flight background bind-host switch completes."""
@@ -1477,14 +517,483 @@ class HostingManager:
     def _safe_summary(self) -> dict[str, Any]:
         try:
             res = self._status_provider()
-            return res if isinstance(res, dict) else {}
+            data = dict(res) if isinstance(res, dict) else {}
         except Exception:
-            return {}
+            data = {}
+        w = getattr(self, "_watcher", None)
+        if w is not None:
+            try:
+                wst = w.status()
+                data["watcher_running"] = bool(wst.get("running"))
+                data["watcher_rules"] = int(wst.get("rule_count", data.get("watcher_rules", 0)))
+            except Exception:
+                pass
+        return data
 
     def _account_store(self) -> Any:
         from .auth import AccountStore
 
         return AccountStore(config_dir=self.state_dir)
+
+    def _policy(self) -> Any:
+        from .policy import PrivacyPolicy
+
+        if self._state_dir is not None:
+            return PrivacyPolicy(path=self.state_dir / "privacy_policy.json")
+        return PrivacyPolicy()
+
+    def _vault(self) -> Any:
+        from .vault import RecordingsVault
+
+        return RecordingsVault(vault_dir=self._vault_dir, policy=self._policy())
+
+    def _ensure_watcher(self) -> Any:
+        w = getattr(self, "_watcher", None)
+        if w is None:
+            from .client import RecorderClient
+            from .watcher import RecorderWatchEngine
+
+            client = RecorderClient(store=self._account_store())
+            w = RecorderWatchEngine(
+                client,
+                self._vault(),
+                self._policy(),
+                config_dir=self.state_dir,
+            )
+            self._watcher = w
+        return w
+
+    def _stop_watcher(self) -> None:
+        w = getattr(self, "_watcher", None)
+        if w is not None:
+            try:
+                w.stop()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # Vault, Audio Streaming, Transcript Studio & Auto-Sync Watcher APIs
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _audio_mime_for_path(path: Path) -> str:
+        ext = path.suffix.lower()
+        return {
+            ".m4a": "audio/mp4",
+            ".mp4": "audio/mp4",
+            ".mp3": "audio/mpeg",
+            ".wav": "audio/wav",
+            ".ogg": "audio/ogg",
+            ".oga": "audio/ogg",
+            ".opus": "audio/opus",
+            ".webm": "audio/webm",
+            ".flac": "audio/flac",
+            ".aac": "audio/aac",
+        }.get(ext, mimetypes.guess_type(str(path))[0] or "application/octet-stream")
+
+    def _vault_account_counts(self, vault: Any) -> list[dict[str, Any]]:
+        all_recs = vault.list_recordings(include_deleted_remotely=True, limit=100_000, offset=0)
+        counts: dict[str, dict[str, Any]] = {}
+        for r in all_recs:
+            acct = str(r.get("account") or "local")
+            bucket = counts.setdefault(acct, {"account": acct, "count": 0, "sources": set()})
+            bucket["count"] += 1
+            src = str(r.get("source") or "")
+            if src:
+                bucket["sources"].add(src)
+        out = [
+            {"account": k, "count": v["count"], "sources": sorted(v["sources"])}
+            for k, v in counts.items()
+        ]
+        out.sort(key=lambda item: (-item["count"], item["account"].lower()))
+        return out
+
+    def list_vault_recordings(
+        self,
+        *,
+        q: str = "",
+        account: str = "",
+        source: str = "",
+        limit: int = 300,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        vault = self._vault()
+        stats = vault.stats()
+        account_counts = self._vault_account_counts(vault)
+        connected_aliases = {p.alias.lower() for p in self._account_store().list_accounts()}
+
+        lim = max(1, min(int(limit or 300), 1000))
+        off = max(0, int(offset or 0))
+        query = str(q or "").strip()
+        acct_filter = str(account or "").strip() or None
+        src_filter = str(source or "").strip() or None
+
+        if query:
+            items = vault.search_vault(
+                query,
+                account=acct_filter,
+                limit=lim,
+            )
+            if src_filter:
+                items = [it for it in items if str(it.get("source") or "") == src_filter]
+        else:
+            items = vault.list_recordings(
+                account=acct_filter,
+                source=src_filter,
+                include_deleted_remotely=True,
+                limit=lim,
+                offset=off,
+            )
+
+        enriched: list[dict[str, Any]] = []
+        for it in items:
+            rid = str(it.get("recording_id") or "")
+            audio_p = str(it.get("audio_path") or "")
+            tjson_p = str(it.get("transcript_json_path") or "")
+            job_p = str(it.get("transcription_job_dir") or "")
+            has_audio = bool(audio_p and Path(audio_p).is_file())
+            has_transcript = bool(tjson_p and Path(tjson_p).is_file())
+            has_court_job = bool(job_p and Path(job_p).is_dir())
+            entry = dict(it)
+            entry["has_audio"] = has_audio
+            entry["has_transcript"] = has_transcript
+            entry["has_court_job"] = has_court_job
+            entry["audio_url"] = f"/api/v1/vault/audio/{urllib.parse.quote(rid, safe='')}" if has_audio else ""
+            entry["account_connected"] = str(it.get("account") or "").lower() in connected_aliases
+            enriched.append(entry)
+
+        return {
+            "status": "ok",
+            "query": query,
+            "account": acct_filter or "",
+            "source": src_filter or "",
+            "count": len(enriched),
+            "total_vault_recordings": stats.get("total_recordings", len(enriched)),
+            "stats": stats,
+            "account_counts": account_counts,
+            "recordings": enriched,
+        }
+
+    def get_vault_recording_studio(self, recording_id: str) -> dict[str, Any]:
+        from .transcript_editor import load_recording_studio_payload
+
+        return load_recording_studio_payload(self._vault(), self._policy(), recording_id)
+
+    def edit_vault_recording_transcript(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .transcript_editor import edit_and_sync_transcript
+
+        vault = self._vault()
+        pol = self._policy()
+        re_render = bool(body.get("re_render_linked", body.get("re_render_job", True)))
+        res = edit_and_sync_transcript(
+            vault,
+            pol,
+            recording_id,
+            turn_edits=body.get("turn_edits") if isinstance(body.get("turn_edits"), list) else None,
+            find_text=str(body["find_text"]) if body.get("find_text") is not None else None,
+            replace_text=str(body["replace_text"]) if body.get("replace_text") is not None else None,
+            case_sensitive=bool(body.get("case_sensitive", False)),
+            rename_speaker_from=(
+                str(body["rename_speaker_from"]) if body.get("rename_speaker_from") is not None else None
+            ),
+            rename_speaker_to=(
+                str(body["rename_speaker_to"]) if body.get("rename_speaker_to") is not None else None
+            ),
+            re_render_job=re_render,
+        )
+        job_sync = res.get("job_sync") or {}
+        res["changes_applied"] = int(res.get("edits_applied", 0))
+        res["updated_files"] = list(res.get("synced_files", []))
+        res["linked_job"] = {
+            "updated": bool(job_sync.get("turns_json_updated") or job_sync.get("speaker_map_updated")),
+            "rerendered": bool(job_sync.get("rendered_formats")),
+            "rendered_formats": list(job_sync.get("rendered_formats", [])),
+            "render_error": str(job_sync.get("render_error") or ""),
+        }
+        res["status"] = "ok"
+        return res
+
+    def clip_vault_recording(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .audio import extract_clip
+
+        vault = self._vault()
+        pol = self._policy()
+        raw = vault.get_recording_raw(recording_id)
+        if not raw:
+            raise LookupError(f"Recording {recording_id!r} not found in vault.")
+        pub = vault._row_to_public(raw)
+        pol.ensure_recording_allowed(
+            account=pub.get("account"),
+            recording_id=pub.get("recording_id"),
+            title=pub.get("title"),
+            labels=pub.get("labels", []) + pub.get("local_tags", []),
+            transcript_text=raw.get("transcript_text", ""),
+        )
+        audio_path = Path(str(raw.get("audio_path") or ""))
+        if not audio_path.is_file():
+            raise FileNotFoundError(f"Audio file not found for {recording_id!r}.")
+        try:
+            start_s = max(0.0, float(body.get("start_seconds", 0.0)))
+            end_s = float(body.get("end_seconds", 0.0))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("start_seconds and end_seconds must be numbers.") from exc
+        if end_s <= start_s:
+            raise ValueError("end_seconds must be greater than start_seconds.")
+        fmt = str(body.get("output_format") or "mp3").strip().lower()
+        if fmt not in ("mp3", "wav", "m4a"):
+            raise ValueError("output_format must be one of: mp3, wav, m4a.")
+        safe_rid = re.sub(r"[^A-Za-z0-9._-]+", "_", str(raw["recording_id"]))[:48]
+        clip_name = f"{safe_rid}_{int(start_s * 1000)}_{int(end_s * 1000)}.{fmt}"
+        out_path = vault.clips_dir / clip_name
+        clip_res = extract_clip(
+            audio_path,
+            start_seconds=start_s,
+            end_seconds=end_s,
+            output_path=out_path,
+            output_format=fmt,
+        )
+        return {
+            "status": "ok",
+            "recording_id": raw["recording_id"],
+            "clip_filename": out_path.name,
+            "clip_path": str(out_path),
+            "download_url": f"/api/v1/vault/clips/{urllib.parse.quote(out_path.name, safe='')}",
+            **clip_res,
+        }
+
+    def resolve_vault_audio_path(self, recording_id: str) -> tuple[Path, str]:
+        vault = self._vault()
+        pol = self._policy()
+        raw = vault.get_recording_raw(recording_id)
+        if not raw:
+            raise LookupError(f"Recording {recording_id!r} not found.")
+        pub = vault._row_to_public(raw)
+        pol.ensure_recording_allowed(
+            account=pub.get("account"),
+            recording_id=pub.get("recording_id"),
+            title=pub.get("title"),
+            labels=pub.get("labels", []) + pub.get("local_tags", []),
+            transcript_text=raw.get("transcript_text", ""),
+        )
+        ap = Path(str(raw.get("audio_path") or ""))
+        if not ap.is_file():
+            raise FileNotFoundError(f"Local audio file not found for {recording_id!r}.")
+        return ap, self._audio_mime_for_path(ap)
+
+    def resolve_vault_export_path(self, recording_id: str, kind: str) -> tuple[Path, str, str]:
+        from .transcript_editor import discover_export_files
+
+        vault = self._vault()
+        pol = self._policy()
+        raw = vault.get_recording_raw(recording_id)
+        if not raw:
+            raise LookupError(f"Recording {recording_id!r} not found.")
+        pub = vault._row_to_public(raw)
+        pol.ensure_recording_allowed(
+            account=pub.get("account"),
+            recording_id=pub.get("recording_id"),
+            title=pub.get("title"),
+            labels=pub.get("labels", []) + pub.get("local_tags", []),
+            transcript_text=raw.get("transcript_text", ""),
+        )
+        exports = discover_export_files(raw)
+        target_path_str = exports.get(kind)
+        if not target_path_str:
+            raise LookupError(f"Export {kind!r} not available for recording {recording_id!r}.")
+        ep = Path(target_path_str)
+        if not ep.is_file():
+            raise FileNotFoundError(f"Export file missing: {ep.name}")
+        mime_map = {
+            ".pdf": "application/pdf",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".txt": "text/plain; charset=utf-8",
+            ".md": "text/markdown; charset=utf-8",
+            ".srt": "text/plain; charset=utf-8",
+            ".vtt": "text/vtt; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+        }
+        mime = mime_map.get(ep.suffix.lower()) or mimetypes.guess_type(str(ep))[0] or "application/octet-stream"
+        return ep, mime, ep.name
+
+    def resolve_clip_path(self, filename: str) -> tuple[Path, str]:
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            raise LookupError("Invalid clip filename.")
+        vault = self._vault()
+        cp = (vault.clips_dir / filename).resolve()
+        if cp.parent != vault.clips_dir.resolve() or not cp.is_file():
+            raise LookupError("Clip not found.")
+        return cp, self._audio_mime_for_path(cp)
+
+    def _get_sync_job_snapshot(self) -> dict[str, Any] | None:
+        with self._sync_job_lock:
+            return dict(self._sync_job) if self._sync_job is not None else None
+
+    def watcher_overview_payload(self) -> dict[str, Any]:
+        store = self._account_store()
+        vault = self._vault()
+        watcher = self._ensure_watcher()
+        wst = watcher.status()
+        rules = watcher.list_rules()
+        account_counts = self._vault_account_counts(vault)
+        count_map = {c["account"].lower(): c for c in account_counts}
+
+        connected: list[dict[str, Any]] = []
+        connected_keys: set[str] = set()
+        for prof in store.list_accounts():
+            safe = _safe_account_entry(prof)
+            alias_low = safe["alias"].lower()
+            connected_keys.add(alias_low)
+            if safe.get("email"):
+                connected_keys.add(safe["email"].lower())
+            vc = count_map.get(alias_low) or count_map.get(str(safe.get("email") or "").lower())
+            has_matching_rule = any(
+                r.get("enabled", True)
+                and (not r.get("account") or str(r.get("account")).lower() == alias_low)
+                and r.get("action") in ("sync", "transcribe")
+                for r in rules
+            )
+            safe["vault_recording_count"] = int(vc["count"]) if vc else 0
+            safe["auto_sync_configured"] = bool(safe.get("has_cookies"))
+            safe["auto_sync_live"] = bool(wst.get("running") and safe.get("has_cookies") and (has_matching_rule or not rules))
+            safe["tracked_remote_count"] = int(wst.get("tracked_accounts", {}).get(safe["alias"], 0))
+            connected.append(safe)
+
+        vault_only = [
+            c for c in account_counts if c["account"].lower() not in connected_keys
+        ]
+
+        return {
+            "status": "ok",
+            "watcher": wst,
+            "rules": rules,
+            "heartbeat": self.heartbeat_status(),
+            "connected_accounts": connected,
+            "vault_only_accounts": vault_only,
+            "sync_job": self._get_sync_job_snapshot(),
+            "privacy": {
+                "locked": bool(self._policy().locked),
+                "redaction_enabled": bool(getattr(self._policy(), "redaction_enabled", False)),
+            },
+        }
+
+    def control_watcher(self, body: dict[str, Any]) -> dict[str, Any]:
+        action = str(body.get("action") or "status").strip().lower()
+        watcher = self._ensure_watcher()
+
+        if action == "status":
+            return self.watcher_overview_payload()
+
+        if action == "start":
+            interval = float(body.get("poll_interval_seconds", 30.0))
+            acct = str(body.get("account") or "").strip() or None
+            if bool(body.get("ensure_auto_sync_rule", True)):
+                existing = [
+                    r for r in watcher.list_rules()
+                    if r.get("enabled", True) and r.get("action") in ("sync", "transcribe")
+                ]
+                if not existing:
+                    watcher.add_rule(
+                        name="Auto-sync new recordings",
+                        action="sync",
+                        event_types=["recording_added", "recording_updated"],
+                        account=acct,
+                        cooldown_seconds=5.0,
+                        enabled=True,
+                    )
+            watcher.start(poll_interval_seconds=interval, account=acct)
+            res = self.watcher_overview_payload()
+            res["message"] = f"Live auto-sync watcher started (polling every {int(max(5, interval))}s)."
+            return res
+
+        if action == "stop":
+            watcher.stop()
+            res = self.watcher_overview_payload()
+            res["message"] = "Live auto-sync watcher stopped."
+            return res
+
+        if action == "run_once":
+            acct = str(body.get("account") or "").strip() or None
+            dry = bool(body.get("dry_run", False))
+            run_res = watcher.run_once(account=acct, dry_run=dry, seed_if_empty=False)
+            res = self.watcher_overview_payload()
+            res["run_result"] = run_res
+            res["message"] = (
+                f"Poll complete: {run_res.get('event_count', 0)} event(s), "
+                f"{run_res.get('triggered_count', 0)} action(s) triggered."
+            )
+            return res
+
+        if action == "sync_now":
+            acct = str(body.get("account") or "").strip() or None
+            profile = str(body.get("resource_profile") or "balanced").strip().lower()
+            if profile not in ("gentle", "balanced", "max"):
+                profile = "balanced"
+            with self._sync_job_lock:
+                if self._sync_job and self._sync_job.get("status") == "running":
+                    raise RuntimeError("A vault sync job is already running.")
+                job_id = f"sync_{secrets.token_hex(5)}"
+                self._sync_job = {
+                    "job_id": job_id,
+                    "status": "running",
+                    "account": acct or "all",
+                    "resource_profile": profile,
+                    "message": (
+                        f"Syncing recordings from {acct}…" if acct else "Syncing recordings from all connected accounts…"
+                    ),
+                    "started_at": _utc_now_iso(),
+                    "finished_at": "",
+                    "result": None,
+                    "error": "",
+                }
+
+            def _sync_worker() -> None:
+                from .client import RecorderClient
+                from .sync import sync_account, sync_all_accounts
+
+                try:
+                    store = self._account_store()
+                    client = RecorderClient(store=store)
+                    vault = self._vault()
+                    pol = self._policy()
+                    if acct:
+                        out = sync_account(
+                            client,
+                            vault,
+                            pol,
+                            account=acct,
+                            resource_profile=profile,
+                        )
+                    else:
+                        out = sync_all_accounts(
+                            client,
+                            vault,
+                            pol,
+                            resource_profile=profile,
+                        )
+                    with self._sync_job_lock:
+                        if self._sync_job and self._sync_job.get("job_id") == job_id:
+                            self._sync_job["status"] = "completed"
+                            self._sync_job["finished_at"] = _utc_now_iso()
+                            self._sync_job["result"] = out
+                            dl = out.get("downloaded_audio_count")
+                            if dl is None and isinstance(out.get("accounts"), list):
+                                dl = sum(int(a.get("downloaded_audio_count", 0)) for a in out["accounts"] if isinstance(a, dict))
+                            self._sync_job["message"] = f"Sync complete ({dl or 0} new audio file(s) downloaded)."
+                except Exception as exc:
+                    safe_err = _sanitize_error_text(str(exc)) or "Sync failed"
+                    with self._sync_job_lock:
+                        if self._sync_job and self._sync_job.get("job_id") == job_id:
+                            self._sync_job["status"] = "failed"
+                            self._sync_job["finished_at"] = _utc_now_iso()
+                            self._sync_job["error"] = safe_err
+                            self._sync_job["message"] = f"Sync failed: {safe_err}"
+
+            threading.Thread(target=_sync_worker, daemon=True, name=f"{SERVICE_ID}-sync").start()
+            res = self.watcher_overview_payload()
+            res["message"] = "Vault sync started in background."
+            return res
+
+        raise ValueError(f"Unknown watcher action {action!r}. Expected: status, start, stop, run_once, sync_now.")
 
     def list_safe_accounts(self) -> list[dict[str, Any]]:
         store = self._account_store()
@@ -1825,7 +1334,7 @@ class HostingManager:
                     raise ValueError("JSON body must be an object.")
                 return data
 
-            def _check_access(self) -> tuple[bool, bool]:
+            def _check_access(self, query_token: str = "") -> tuple[bool, bool]:
                 """Return (allowed, is_loopback); writes 401/403 response if disallowed."""
                 cfg = mgr.load_config()
                 loopback = is_loopback_request(self.client_address[0], self.headers)
@@ -1838,7 +1347,7 @@ class HostingManager:
                     )
                     return False, False
                 if cfg.get("require_auth", True):
-                    provided = extract_bearer_token(self.headers)
+                    provided = extract_bearer_token(self.headers) or str(query_token or "").strip()
                     if not verify_bearer_token(provided, cfg.get("bearer_token", "")):
                         self._send_json(
                             {"status": "error", "error": "Bearer authentication required for Intranet (LAN) access."},
@@ -1847,6 +1356,102 @@ class HostingManager:
                         )
                         return False, False
                 return True, False
+
+            def _stream_file_range(
+                self,
+                file_path: Path,
+                content_type: str,
+                *,
+                head_only: bool = False,
+                disposition: str | None = None,
+            ) -> None:
+                total = file_path.stat().st_size
+                range_hdr = str(self.headers.get("Range") or "").strip()
+                start = 0
+                end = max(0, total - 1)
+                status = 200
+
+                if range_hdr and total > 0 and range_hdr.lower().startswith("bytes="):
+                    spec = range_hdr[6:].split(",", 1)[0].strip()
+                    if "-" in spec:
+                        s_part, e_part = spec.split("-", 1)
+                        try:
+                            if s_part == "" and e_part:
+                                suffix = int(e_part)
+                                start = max(0, total - suffix)
+                                end = total - 1
+                            else:
+                                start = int(s_part)
+                                end = int(e_part) if e_part else (total - 1)
+                        except ValueError:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{total}")
+                            self.send_header("Content-Length", "0")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            return
+                        if start < 0 or start >= total or end < start:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{total}")
+                            self.send_header("Content-Length", "0")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            return
+                        end = min(end, total - 1)
+                        status = 206
+
+                length = max(0, (end - start + 1) if total > 0 else 0)
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(length))
+                if status == 206:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                if disposition:
+                    self.send_header("Content-Disposition", disposition)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if head_only or length == 0:
+                    return
+                try:
+                    with file_path.open("rb") as fh:
+                        fh.seek(start)
+                        remaining = length
+                        while remaining > 0:
+                            chunk = fh.read(min(65536, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+
+            def do_HEAD(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                qs = urllib.parse.parse_qs(parsed.query)
+                qtok = (qs.get("token") or [""])[0]
+                if path.startswith("/api/v1/vault/audio/"):
+                    allowed, _ = self._check_access(query_token=qtok)
+                    if not allowed:
+                        return
+                    rid = urllib.parse.unquote(path[len("/api/v1/vault/audio/"):]).strip("/")
+                    try:
+                        ap, mime = mgr.resolve_vault_audio_path(rid)
+                    except PermissionError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=403)
+                        return
+                    except (LookupError, FileNotFoundError) as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=404)
+                        return
+                    self._stream_file_range(ap, mime, head_only=True)
+                    return
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
 
             def do_GET(self) -> None:
                 parsed = urllib.parse.urlparse(self.path)
@@ -1947,6 +1552,108 @@ class HostingManager:
                     if not allowed:
                         return
                     self._send_json(mgr.accounts_payload(), status=200)
+                    return
+
+                if path == "/api/v1/watcher":
+                    allowed, _ = self._check_access()
+                    if not allowed:
+                        return
+                    self._send_json(mgr.watcher_overview_payload(), status=200)
+                    return
+
+                if path == "/api/v1/vault/recordings":
+                    allowed, _ = self._check_access()
+                    if not allowed:
+                        return
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    try:
+                        payload = mgr.list_vault_recordings(
+                            q=(qs.get("q") or [""])[0],
+                            account=(qs.get("account") or [""])[0],
+                            source=(qs.get("source") or [""])[0],
+                            limit=int((qs.get("limit") or ["300"])[0]),
+                            offset=int((qs.get("offset") or ["0"])[0]),
+                        )
+                        self._send_json(payload, status=200)
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
+                    return
+
+                if path.startswith("/api/v1/vault/recordings/"):
+                    allowed, _ = self._check_access()
+                    if not allowed:
+                        return
+                    rid = urllib.parse.unquote(path[len("/api/v1/vault/recordings/"):]).strip("/")
+                    if not rid or "/" in rid:
+                        self._send_json({"status": "error", "error": "Invalid recording ID."}, status=400)
+                        return
+                    try:
+                        payload = mgr.get_vault_recording_studio(rid)
+                        self._send_json(payload, status=200)
+                    except PermissionError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=403)
+                    except LookupError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=404)
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
+                    return
+
+                if path.startswith("/api/v1/vault/audio/"):
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    allowed, _ = self._check_access(query_token=(qs.get("token") or [""])[0])
+                    if not allowed:
+                        return
+                    rid = urllib.parse.unquote(path[len("/api/v1/vault/audio/"):]).strip("/")
+                    try:
+                        ap, mime = mgr.resolve_vault_audio_path(rid)
+                    except PermissionError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=403)
+                        return
+                    except (LookupError, FileNotFoundError) as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=404)
+                        return
+                    self._stream_file_range(ap, mime, head_only=False)
+                    return
+
+                if path.startswith("/api/v1/vault/export/"):
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    allowed, _ = self._check_access(query_token=(qs.get("token") or [""])[0])
+                    if not allowed:
+                        return
+                    rest = path[len("/api/v1/vault/export/"):].strip("/")
+                    parts = rest.split("/", 1)
+                    if len(parts) != 2:
+                        self._send_json({"status": "error", "error": "Expected /api/v1/vault/export/<id>/<kind>."}, status=400)
+                        return
+                    rid = urllib.parse.unquote(parts[0])
+                    kind = urllib.parse.unquote(parts[1])
+                    try:
+                        ep, mime, fname = mgr.resolve_vault_export_path(rid, kind)
+                    except PermissionError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=403)
+                        return
+                    except (LookupError, FileNotFoundError) as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=404)
+                        return
+                    dl = (qs.get("download") or ["0"])[0] in ("1", "true", "yes")
+                    safe_name = re.sub(r'[^A-Za-z0-9._ -]+', "_", fname)
+                    disp = f'{"attachment" if dl else "inline"}; filename="{safe_name}"'
+                    self._stream_file_range(ep, mime, head_only=False, disposition=disp)
+                    return
+
+                if path.startswith("/api/v1/vault/clips/"):
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    allowed, _ = self._check_access(query_token=(qs.get("token") or [""])[0])
+                    if not allowed:
+                        return
+                    fname = urllib.parse.unquote(path[len("/api/v1/vault/clips/"):]).strip("/")
+                    try:
+                        cp, mime = mgr.resolve_clip_path(fname)
+                    except LookupError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=404)
+                        return
+                    safe_name = re.sub(r'[^A-Za-z0-9._ -]+', "_", cp.name)
+                    self._stream_file_range(cp, mime, head_only=False, disposition=f'attachment; filename="{safe_name}"')
                     return
 
                 self._send_json({"status": "error", "error": "Not found."}, status=404)
@@ -2082,6 +1789,64 @@ class HostingManager:
                         except ValueError as exc:
                             self._send_json({"status": "error", "error": str(exc)}, status=400)
                         return
+
+                if path == "/api/v1/watcher":
+                    if not is_loopback_request(self.client_address[0], self.headers):
+                        self._send_json(
+                            {"status": "error", "error": "/api/v1/watcher POST is strictly restricted to loopback requests."},
+                            status=403,
+                        )
+                        return
+                    try:
+                        body = self._read_json()
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": f"Invalid JSON payload: {exc}"}, status=400)
+                        return
+                    try:
+                        res = mgr.control_watcher(body)
+                        self._send_json(res, status=200)
+                    except ValueError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=400)
+                    except RuntimeError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=409)
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
+                    return
+
+                if path.startswith("/api/v1/vault/recordings/") and (path.endswith("/edit") or path.endswith("/clip")):
+                    if not is_loopback_request(self.client_address[0], self.headers):
+                        self._send_json(
+                            {"status": "error", "error": f"{path} is strictly restricted to loopback requests."},
+                            status=403,
+                        )
+                        return
+                    try:
+                        body = self._read_json()
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": f"Invalid JSON payload: {exc}"}, status=400)
+                        return
+                    is_edit = path.endswith("/edit")
+                    suffix_len = len("/edit") if is_edit else len("/clip")
+                    rid = urllib.parse.unquote(path[len("/api/v1/vault/recordings/") : -suffix_len]).strip("/")
+                    if not rid or "/" in rid:
+                        self._send_json({"status": "error", "error": "Invalid recording ID."}, status=400)
+                        return
+                    try:
+                        res = (
+                            mgr.edit_vault_recording_transcript(rid, body)
+                            if is_edit
+                            else mgr.clip_vault_recording(rid, body)
+                        )
+                        self._send_json(res, status=200)
+                    except PermissionError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=403)
+                    except (LookupError, FileNotFoundError) as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=404)
+                    except ValueError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=400)
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
+                    return
 
                 if path != "/api/v1/hosting":
                     self._send_json({"status": "error", "error": "Not found."}, status=404)
@@ -2342,6 +2107,7 @@ class HostingManager:
 
     def stop_server(self) -> dict[str, Any]:
         self._stop_heartbeat()
+        self._stop_watcher()
         with self._lock:
             srv = self._server
             th = self._thread
@@ -2461,6 +2227,9 @@ def start_detached_hosting_process(
     cmd = [sys.executable, "-m", "recorder_mcp.cli", "hosting", "serve", "--port", str(target_port)]
     env = os.environ.copy()
     env["ROSHI_RECORDER_STATE_DIR"] = str(sdir)
+    pkg_parent = str(Path(__file__).resolve().parent.parent)
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{pkg_parent}{os.pathsep}{existing_pp}" if existing_pp else pkg_parent
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,

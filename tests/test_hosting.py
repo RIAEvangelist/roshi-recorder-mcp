@@ -629,3 +629,282 @@ def test_accounts_background_connect_and_silent_refresh_jobs(tmp_path: Path) -> 
                 assert "[REDACTED]" in fail_done["active_job"]["error"]
         finally:
             mgr.stop_server()
+
+
+def _write_test_wav(path: Path, duration_sec: float = 1.0, sample_rate: int = 8000) -> Path:
+    import math
+    import struct
+    import wave
+
+    n_samples = int(duration_sec * sample_rate)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        frames = bytearray()
+        for i in range(n_samples):
+            val = int(10000 * math.sin(2 * math.pi * 440.0 * i / sample_rate))
+            frames.extend(struct.pack("<h", val))
+        wf.writeframes(bytes(frames))
+    return path
+
+
+def test_vault_studio_range_audio_transcript_sync_and_watcher_api(tmp_path: Path) -> None:
+    from recorder_mcp.policy import PrivacyPolicy
+    from recorder_mcp.vault import RecordingsVault
+
+    state_dir = tmp_path / "state"
+    vault_dir = tmp_path / "vault"
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    pol = PrivacyPolicy(path=state_dir / "privacy_policy.json")
+    vault = RecordingsVault(vault_dir=vault_dir, policy=pol)
+
+    wav_src = _write_test_wav(tmp_path / "hearing.wav", duration_sec=1.2)
+    rec = vault.import_local_audio(
+        wav_src,
+        title="Precinct 5 Hearing",
+        account="flashevangelist",
+        transcript_text="Initial rough transcript.",
+    )
+    rid = rec["recording_id"]
+
+    # Upgrade transcript.json to multi-speaker structured turns + linked transcription job dir
+    t_dir = Path(rec["transcript_dir"])
+    t_json_path = Path(rec["transcript_json_path"])
+    structured_tx = {
+        "language": "en",
+        "source": "roshi-transcription-mcp",
+        "turns": [
+            {
+                "turn_index": 0,
+                "turn_id": "T0001",
+                "speaker_id": 1,
+                "cluster_id": "D1",
+                "speaker": "Speaker 1",
+                "start_ms": 0,
+                "end_ms": 500,
+                "text": "Good morning, this is Officer Smithe at Precinct 5.",
+                "words": [],
+            },
+            {
+                "turn_index": 1,
+                "turn_id": "T0002",
+                "speaker_id": 2,
+                "cluster_id": "D2",
+                "speaker": "Speaker 2",
+                "start_ms": 550,
+                "end_ms": 1150,
+                "text": "Thank you, Officer Smithe. Please state the date for the record.",
+                "words": [],
+            },
+        ],
+        "plain_text": "Speaker 1: Good morning, this is Officer Smithe at Precinct 5.\nSpeaker 2: Thank you, Officer Smithe. Please state the date for the record.",
+    }
+    t_json_path.write_text(json.dumps(structured_tx, indent=2), encoding="utf-8")
+
+    # Attach a linked roshi-transcription-mcp job directory
+    job_dir = tmp_path / "linked_job"
+    (job_dir / "output").mkdir(parents=True, exist_ok=True)
+    (job_dir / "turns.json").write_text(
+        json.dumps(
+            [
+                {"turn_id": "T0001", "start": 0.0, "end": 0.5, "cluster_id": "D1", "text": structured_tx["turns"][0]["text"]},
+                {"turn_id": "T0002", "start": 0.55, "end": 1.15, "cluster_id": "D2", "text": structured_tx["turns"][1]["text"]},
+            ],
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (job_dir / "speaker_map.json").write_text(
+        json.dumps(
+            {
+                "D1": {"cluster_id": "D1", "court_label": "SPEAKER 1", "name": "Speaker 1"},
+                "D2": {"cluster_id": "D2", "court_label": "SPEAKER 2", "name": "Speaker 2"},
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (job_dir / "output" / "hearing_COURT.pdf").write_bytes(b"%PDF-1.4 fake court pdf")
+    with vault._connect() as conn:
+        conn.execute(
+            "UPDATE recordings SET transcription_job_dir=? WHERE recording_id=?",
+            (str(job_dir), rid),
+        )
+
+    mgr = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    rerender_cmds: list[list[str]] = []
+
+    def _fake_render_run(cmd, **kwargs):
+        rerender_cmds.append(list(cmd))
+        m = MagicMock()
+        m.returncode = 0
+        m.stdout = '{"status": "rendered"}'
+        m.stderr = ""
+        return m
+
+    with (
+        patch.object(hosting, "register_async"),
+        patch(
+            "recorder_mcp.sync.detect_transcription_mcp",
+            return_value={"installed": True, "command": ["roshi-transcription-cli"]},
+        ),
+        patch("recorder_mcp.transcript_editor.subprocess.run", side_effect=_fake_render_run),
+    ):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # 1. Dashboard HTML exposes Vault Studio, Court toggle, Highlight-to-Listen, and Live Auto-Sync
+            code, html_bytes, _ = _http_call(port, "/")
+            html_str = html_bytes.decode("utf-8")
+            assert code == 200
+            assert "Vault &amp; Transcripts" in html_str
+            assert "Speaker Diarization" in html_str
+            assert "Court-Reporter Style" in html_str
+            assert "Play Highlight" in html_str
+            assert "Start Live Auto-Sync" in html_str
+
+            # 2. List vault recordings
+            code, body, _ = _http_call(port, "/api/v1/vault/recordings")
+            assert code == 200
+            vlist = json.loads(body)
+            assert vlist["count"] == 1
+            assert vlist["recordings"][0]["recording_id"] == rid
+            assert vlist["recordings"][0]["has_audio"] is True
+            assert vlist["recordings"][0]["has_court_job"] is True
+            assert vlist["account_counts"][0]["account"] == "flashevangelist"
+
+            # 3. Studio payload includes structured turns, 25-line court pages, and exports
+            code, body, _ = _http_call(port, f"/api/v1/vault/recordings/{rid}")
+            assert code == 200
+            studio = json.loads(body)
+            assert studio["turn_count"] == 2
+            assert len(studio["court"]["pages"]) >= 1
+            export_kinds = {e["kind"] for e in studio["exports"]}
+            assert "pdf" in export_kinds
+
+            # 4. HTTP 206 Partial Content Range streaming + HEAD
+            wav_bytes = Path(rec["audio_path"]).read_bytes()
+            code, chunk, hdrs = _http_call(
+                port, f"/api/v1/vault/audio/{rid}", headers={"Range": "bytes=0-63"}
+            )
+            assert code == 206
+            assert len(chunk) == 64
+            assert chunk == wav_bytes[:64]
+            assert hdrs.get("Accept-Ranges") == "bytes"
+            assert hdrs.get("Content-Range") == f"bytes 0-63/{len(wav_bytes)}"
+
+            code, _, head_hdrs = _http_call(port, f"/api/v1/vault/audio/{rid}", method="HEAD")
+            assert code == 200
+            assert head_hdrs.get("Accept-Ranges") == "bytes"
+
+            # 5. Edit transcript: Find & Replace + Rename Speaker -> syncs ALL versions + linked job!
+            code, body, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/edit",
+                method="POST",
+                payload={
+                    "find_text": "Smithe",
+                    "replace_text": "Smith",
+                    "rename_speaker_from": "Speaker 1",
+                    "rename_speaker_to": "Officer Smith",
+                    "re_render_linked": True,
+                },
+            )
+            assert code == 200
+            ed = json.loads(body)
+            assert ed["status"] == "ok"
+            assert ed["changes_applied"] >= 2
+            assert ed["linked_job"]["updated"] is True
+            assert ed["linked_job"]["rerendered"] is True
+            assert rerender_cmds and "render" in rerender_cmds[-1]
+
+            # Verify vault exports all updated with corrected spelling and speaker name
+            for fname in (
+                "transcript.txt",
+                "transcript.md",
+                "transcript.srt",
+                "transcript.vtt",
+                "transcript_COURT.txt",
+                "transcript_COURT.md",
+            ):
+                fpath = t_dir / fname
+                assert fpath.is_file(), f"Missing synced file {fname}"
+                ftxt = fpath.read_text(encoding="utf-8")
+                assert "Officer Smith" in ftxt or "OFFICER SMITH" in ftxt
+                assert "Smithe" not in ftxt
+
+            # Non-destructive provenance preserved inside transcript.json
+            saved_json = json.loads((t_dir / "transcript.json").read_text(encoding="utf-8"))
+            assert "Officer Smith" in saved_json["turns"][0]["text"]
+            assert "Smithe" not in saved_json["turns"][0]["text"]
+            assert saved_json["turns"][0]["raw_text"] == "Good morning, this is Officer Smithe at Precinct 5."
+            assert len(saved_json["turns"][0]["correction_history"]) >= 1
+
+            # Linked transcription job turns.json & speaker_map.json synced
+            linked_turns = json.loads((job_dir / "turns.json").read_text(encoding="utf-8"))
+            assert "Officer Smith" in linked_turns[0]["text"]
+            assert "Smithe" not in linked_turns[0]["text"]
+            linked_sp = json.loads((job_dir / "speaker_map.json").read_text(encoding="utf-8"))
+            assert linked_sp["D1"]["name"] == "Officer Smith"
+            assert linked_sp["D1"]["court_label"] == "OFFICER SMITH"
+
+            # Vault FTS5 search now finds the corrected phrase
+            code, body, _ = _http_call(port, "/api/v1/vault/recordings?q=Officer+Smith")
+            assert code == 200
+            assert json.loads(body)["count"] == 1
+
+            # Export download endpoint serves updated 25-line court transcript
+            code, court_bytes, _ = _http_call(port, f"/api/v1/vault/export/{rid}/court_txt")
+            assert code == 200
+            assert "OFFICER SMITH:" in court_bytes.decode("utf-8")
+
+            # 6. Watcher overview + start/stop auto-sync + loopback 403 guard
+            code, body, _ = _http_call(port, "/api/v1/watcher")
+            assert code == 200
+            wdata = json.loads(body)
+            assert wdata["watcher"]["running"] is False
+            assert wdata["vault_only_accounts"][0]["account"] == "flashevangelist"
+
+            code, body, _ = _http_call(
+                port,
+                "/api/v1/watcher",
+                method="POST",
+                payload={"action": "start", "poll_interval_seconds": 60, "ensure_auto_sync_rule": True},
+            )
+            assert code == 200
+            wstarted = json.loads(body)
+            assert wstarted["watcher"]["running"] is True
+            assert len(wstarted["rules"]) >= 1
+
+            code, body, _ = _http_call(
+                port, "/api/v1/watcher", method="POST", payload={"action": "stop"}
+            )
+            assert code == 200
+            assert json.loads(body)["watcher"]["running"] is False
+
+            # Non-loopback mutations blocked with 403
+            mgr.enable_intranet(require_auth=True)
+            tok = mgr.load_config()["bearer_token"]
+            lan_headers = {"X-Forwarded-For": "192.168.1.99", "Authorization": f"Bearer {tok}"}
+            code, _, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/edit",
+                method="POST",
+                payload={"find_text": "a", "replace_text": "b"},
+                headers=lan_headers,
+            )
+            assert code == 403
+            code, _, _ = _http_call(
+                port,
+                "/api/v1/watcher",
+                method="POST",
+                payload={"action": "start"},
+                headers=lan_headers,
+            )
+            assert code == 403
+        finally:
+            mgr.stop_server()
