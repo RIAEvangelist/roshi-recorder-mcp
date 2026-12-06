@@ -111,7 +111,146 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     a:hover { text-decoration: underline; }
     .mono { font-family: var(--mono); }
     .muted { color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
-    .wrap { max-width: 1460px; margin: 0 auto; padding: 18px 20px 44px; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Concept C Far-Left Vertical Icon Rail + Main Shell */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+      width: 100%;
+    }
+    .icon-rail {
+      width: 58px;
+      flex-shrink: 0;
+      background: linear-gradient(180deg, rgba(10, 18, 32, 0.98), rgba(7, 13, 24, 0.99));
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 0 12px;
+      gap: 10px;
+      z-index: 30;
+    }
+    .rail-brand-btn {
+      width: 40px;
+      height: 40px;
+      padding: 2px;
+      border-radius: 12px;
+      background: rgba(212, 168, 83, 0.10);
+      border: 1px solid rgba(212, 168, 83, 0.35);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .rail-brand-btn img { width: 32px; height: 32px; object-fit: contain; }
+    .icon-rail [role="tablist"] {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      padding: 6px 0;
+    }
+    .icon-rail [role="tab"] {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      justify-content: center;
+      color: var(--muted);
+      background: transparent;
+    }
+    .icon-rail [role="tab"]:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--border-soft);
+    }
+    .icon-rail [role="tab"][aria-selected="true"] {
+      color: var(--gold);
+      background: rgba(212, 168, 83, 0.15);
+      border-color: rgba(212, 168, 83, 0.48);
+      box-shadow: inset 3px 0 0 var(--gold);
+    }
+    .icon-rail [role="tab"] svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-rail .tab-badge {
+      position: absolute;
+      top: -4px;
+      right: -5px;
+      font-size: 0.62rem;
+      padding: 1px 5px;
+      min-width: 18px;
+      text-align: center;
+      border-radius: 999px;
+      background: #1e293b;
+      border: 1px solid rgba(212, 168, 83, 0.45);
+      color: #fde68a;
+      line-height: 1.2;
+    }
+    .rail-bottom {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 0 2px;
+    }
+    .icon-rail .rail-bottom .pill,
+    .icon-rail .rail-status-btn {
+      width: 38px;
+      height: 30px;
+      padding: 0 !important;
+      border-radius: 9px;
+      justify-content: center;
+      font-size: 0.66rem;
+      gap: 0;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .icon-rail .rail-bottom .pill .rail-mini-lbl,
+    .icon-rail .rail-status-btn .rail-mini-lbl { display: none !important; }
+    .rail-add-btn {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border-radius: 11px;
+      justify-content: center;
+      font-size: 1.15rem;
+      font-weight: 800;
+    }
+    .app-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .wrap { width: 100%; max-width: 1920px; margin: 0 auto; padding: 14px 18px 36px; }
+    @media (max-width: 980px) {
+      .app-shell { flex-direction: column; }
+      .icon-rail {
+        width: 100%;
+        flex-direction: row;
+        padding: 8px 12px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        overflow-x: auto;
+      }
+      .icon-rail [role="tablist"] { flex-direction: row; width: auto; padding: 0; }
+      .rail-bottom { margin-top: 0; margin-left: auto; flex-direction: row; width: auto; padding: 0; }
+    }
 
     /* Top Sanctuary Bar */
     .topbar {
@@ -480,20 +619,145 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: #fde68a;
     }
 
-    /* Vault & Transcript Studio Two-Column Layout */
+    /* Vault & Transcript Studio 3-Column Resizable & Minimizable Layout */
     .studio-grid {
+      --left-pane-w: 292px;
+      --right-pane-w: 274px;
       display: grid;
-      grid-template-columns: 350px minmax(0, 1fr);
-      gap: 16px;
+      grid-template-columns: var(--left-pane-w) 6px minmax(0, 1fr) 6px var(--right-pane-w);
+      gap: 0;
       align-items: stretch;
     }
+    /* Explicit column pinning prevents CSS Grid auto-placement from shifting .studio-pane into a 0px track! */
+    @media (min-width: 981px) {
+      .studio-grid > .explorer { grid-column: 1; grid-row: 1; }
+      .studio-grid > #resizer-left { grid-column: 2; grid-row: 1; }
+      .studio-grid > .studio-pane { grid-column: 3; grid-row: 1; }
+      .studio-grid > #resizer-right { grid-column: 4; grid-row: 1; }
+      .studio-grid > .inspector-rail { grid-column: 5; grid-row: 1; }
+    }
+    .studio-grid[data-left-collapsed="true"] {
+      grid-template-columns: 0px 0px minmax(0, 1fr) 6px var(--right-pane-w);
+    }
+    .studio-grid[data-right-collapsed="true"] {
+      grid-template-columns: var(--left-pane-w) 6px minmax(0, 1fr) 0px 0px;
+    }
+    .studio-grid[data-left-collapsed="true"][data-right-collapsed="true"],
+    body[data-view-mode="theater"] .studio-grid,
+    body[data-view-mode="immersive"] .studio-grid {
+      grid-template-columns: 0px 0px minmax(0, 1fr) 0px 0px !important;
+    }
+    .studio-grid[data-left-collapsed="true"] .explorer,
+    .studio-grid[data-left-collapsed="true"] #resizer-left,
+    body[data-view-mode="theater"] .explorer,
+    body[data-view-mode="theater"] #resizer-left,
+    body[data-view-mode="immersive"] .explorer,
+    body[data-view-mode="immersive"] #resizer-left {
+      display: none !important;
+    }
+    .studio-grid[data-right-collapsed="true"] .inspector-rail,
+    .studio-grid[data-right-collapsed="true"] #resizer-right,
+    body[data-view-mode="theater"] .inspector-rail,
+    body[data-view-mode="theater"] #resizer-right,
+    body[data-view-mode="immersive"] .inspector-rail,
+    body[data-view-mode="immersive"] #resizer-right {
+      display: none !important;
+    }
+    body[data-view-mode="immersive"] .icon-rail {
+      display: none !important;
+    }
+    .pane-resizer {
+      position: relative;
+      width: 6px;
+      cursor: col-resize;
+      background: transparent;
+      flex-shrink: 0;
+      z-index: 12;
+      transition: background 0.14s ease;
+    }
+    .pane-resizer::after {
+      content: "";
+      position: absolute;
+      top: 18px;
+      bottom: 18px;
+      left: 2px;
+      width: 2px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      transition: background 0.14s ease, box-shadow 0.14s ease;
+    }
+    .pane-resizer:hover::after,
+    .pane-resizer:focus-visible::after,
+    .pane-resizer.dragging::after {
+      background: var(--gold);
+      box-shadow: 0 0 10px rgba(212, 168, 83, 0.55);
+    }
+    body.is-resizing {
+      user-select: none !important;
+      cursor: col-resize !important;
+    }
+    .layout-ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(8, 16, 28, 0.72);
+      border: 1px solid var(--border-soft);
+    }
+    .layout-ctrl-btn {
+      padding: 4px 8px;
+      font-size: 0.73rem;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+    }
+    .layout-ctrl-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); border-color: transparent; box-shadow: none; }
+    .layout-ctrl-btn.active {
+      color: var(--gold);
+      background: rgba(212, 168, 83, 0.16);
+      border-color: rgba(212, 168, 83, 0.42);
+    }
+    .immersive-exit-pill {
+      display: none;
+      position: fixed;
+      top: 12px;
+      right: 16px;
+      z-index: 90;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(8, 16, 28, 0.92);
+      border: 1px solid var(--gold);
+      color: #fde68a;
+      font-size: 0.76rem;
+      font-weight: 700;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+      backdrop-filter: blur(8px);
+    }
+    body[data-view-mode="immersive"] .immersive-exit-pill { display: inline-flex; }
+
+    @media (max-width: 1180px) {
+      .studio-grid { grid-template-columns: 270px 6px minmax(0, 1fr) 0px 0px; }
+      .studio-grid .inspector-rail, .studio-grid #resizer-right { display: none; }
+    }
     @media (max-width: 980px) {
-      .studio-grid { grid-template-columns: 1fr; }
+      .studio-grid { grid-template-columns: 1fr !important; gap: 12px; }
+      .pane-resizer { display: none !important; }
+      .studio-grid .inspector-rail { display: flex !important; }
     }
 
-    /* Desktop Full-Viewport Matched Split-Pane (Zero Outer Page Scroll, Equal Column Heights) */
+    /* Desktop Full-Viewport Matched Split-Pane (Zero Outer Page Scroll, Maximum Vertical Reading Area) */
     @media (min-width: 981px) {
       body.vault-workspace-mode {
+        height: 100dvh;
+        overflow: hidden;
+      }
+      body.vault-workspace-mode .app-shell {
+        height: 100dvh;
+        overflow: hidden;
+      }
+      body.vault-workspace-mode .app-main {
         height: 100dvh;
         overflow: hidden;
       }
@@ -501,15 +765,18 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         height: 100dvh;
         display: flex;
         flex-direction: column;
-        padding: 14px 20px 14px;
+        padding: 10px 12px 10px;
         overflow: hidden;
       }
-      body.vault-workspace-mode .topbar,
-      body.vault-workspace-mode .tabs-bar,
+      /* Concept C: Reclaim full top header height on desktop Vault mode (brand + nav live in 58px left icon rail) */
+      body.vault-workspace-mode .topbar {
+        display: none;
+      }
       body.vault-workspace-mode .mokugyo-loader,
       body.vault-workspace-mode .sync-banner,
       body.vault-workspace-mode .global-tx-banner,
-      body.vault-workspace-mode .auth-gate {
+      body.vault-workspace-mode .auth-gate,
+      body.vault-workspace-mode .status-toast-strip {
         flex-shrink: 0;
       }
       body.vault-workspace-mode #panel-vault {
@@ -524,7 +791,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         align-items: stretch;
       }
       body.vault-workspace-mode .explorer,
-      body.vault-workspace-mode .studio-pane {
+      body.vault-workspace-mode .studio-pane,
+      body.vault-workspace-mode .inspector-rail {
         height: 100%;
         max-height: none;
         min-height: 0;
@@ -532,9 +800,171 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       body.vault-workspace-mode #studio-active {
         flex: 1;
         min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      body.vault-workspace-mode .transcript-scroll-wrap {
+        flex: 1;
+        min-height: 0;
         overflow-y: auto;
       }
     }
+    .quick-filter-row {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .qf-chip {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.71rem;
+      font-weight: 700;
+      border: 1px solid var(--border-soft);
+      background: rgba(8, 16, 28, 0.72);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .qf-chip:hover { color: var(--text); border-color: rgba(212, 168, 83, 0.45); }
+    .qf-chip.active { background: rgba(212, 168, 83, 0.18); color: #fde68a; border-color: var(--gold); }
+    .qf-chip.qf-danger.active { background: rgba(239, 68, 68, 0.22); color: #fecaca; border-color: rgba(248, 113, 113, 0.62); }
+
+    /* Right Collapsible Forensics, Talk-Time, Exports & Tags Inspector Rail (Concept C) */
+    .inspector-rail {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .inspector-head {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-soft);
+      background: rgba(8, 16, 28, 0.56);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .inspector-title { font-size: 0.86rem; font-weight: 700; color: var(--gold); letter-spacing: 0.02em; }
+    .inspector-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 11px 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .insp-card {
+      background: rgba(8, 16, 28, 0.64);
+      border: 1px solid var(--border-soft);
+      border-radius: 11px;
+      padding: 10px 11px;
+    }
+    .insp-card-title {
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: var(--gold);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .talktime-bar {
+      display: flex;
+      width: 100%;
+      height: 11px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(148, 163, 184, 0.14);
+      margin-bottom: 8px;
+      gap: 2px;
+    }
+    .talktime-seg { height: 100%; cursor: pointer; transition: opacity 0.14s ease; }
+    .talktime-seg:hover { opacity: 0.82; }
+    .talktime-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 6px;
+      border-radius: 7px;
+      font-size: 0.76rem;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .talktime-row:hover { background: rgba(56, 189, 248, 0.08); }
+    .talktime-row.active { background: rgba(212, 168, 83, 0.16); color: #fde68a; }
+    .bm-list { display: flex; flex-direction: column; gap: 5px; }
+    .bm-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 7px;
+      border-radius: 8px;
+      background: rgba(15, 25, 42, 0.76);
+      border: 1px solid var(--border-soft);
+      font-size: 0.74rem;
+      color: var(--text);
+      text-align: left;
+      width: 100%;
+      cursor: pointer;
+    }
+    .bm-item:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.12); }
+    .bm-ts { font-family: var(--mono); font-size: 0.70rem; color: var(--cyan); flex-shrink: 0; }
+    .bm-pill {
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .bm-pill.high { background: rgba(239, 68, 68, 0.22); color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.55); }
+    .bm-pill.med { background: rgba(212, 168, 83, 0.16); color: #fde68a; border: 1px solid rgba(212, 168, 83, 0.42); }
+    .insp-exports-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .insp-exports-grid .export-chip {
+      justify-content: center;
+      text-align: center;
+      padding: 5px 6px;
+      font-size: 0.71rem;
+      border-radius: 7px;
+    }
+    .insp-tags-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      color: var(--gold);
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }
+    .insp-tags-toggle:hover { background: transparent; box-shadow: none; color: #fde68a; }
+    .insp-tags-body.collapsed { display: none; }
+    .status-toast-strip {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      min-height: 0;
+    }
+    .status-toast-strip:empty { display: none; }
 
     /* Left Vault Explorer */
     .explorer {
@@ -798,9 +1228,16 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     /* Gist, Sentiment, Vibe & Forensics Summary Card */
     .gist-card {
-      border-bottom: 1px solid var(--border);
-      background: linear-gradient(180deg, rgba(13, 24, 41, 0.92), rgba(9, 17, 30, 0.94));
-      padding: 12px 18px;
+      border-bottom: 1px solid var(--border-soft);
+      background: linear-gradient(180deg, rgba(13, 24, 41, 0.90), rgba(9, 17, 30, 0.92));
+      padding: 8px 14px;
+      flex-shrink: 0;
+    }
+    .gist-body {
+      margin-top: 10px;
+      max-height: 260px;
+      overflow-y: auto;
+      padding-right: 4px;
     }
     .gist-head {
       display: flex;
@@ -966,41 +1403,85 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--muted);
     }
     .studio-head {
-      padding: 16px 18px 12px;
+      padding: 10px 14px 9px;
       border-bottom: 1px solid var(--border-soft);
-      background: rgba(8,16,28,0.56);
+      background: rgba(8,16,28,0.62);
+      flex-shrink: 0;
     }
     .studio-title-row {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
     }
-    .studio-title { margin: 0; font-size: 1.18rem; color: var(--text); }
+    .studio-title { margin: 0; font-size: 1.04rem; color: var(--text); }
     .studio-meta {
-      margin-top: 5px;
+      margin-top: 3px;
       display: flex;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
-      font-size: 0.79rem;
+      font-size: 0.74rem;
       color: var(--muted);
     }
 
-    /* Sticky Audio Player + Interactive Speaker-Colored Waveform + Highlight-to-Listen Dock */
+    /* Docked Bottom DAW Audio Player + Speaker-Colored Waveform + Labeled Forensic Pins (Concept B + C) */
     .player-dock {
-      position: sticky;
-      top: 0;
+      flex-shrink: 0;
       z-index: 15;
-      padding: 11px 18px 10px;
-      background: linear-gradient(180deg, rgba(11, 22, 39, 0.98), rgba(9, 17, 30, 0.96));
-      border-bottom: 1px solid var(--border);
+      padding: 9px 14px 10px;
+      background: linear-gradient(180deg, rgba(10, 19, 34, 0.98), rgba(7, 14, 26, 0.99));
+      border-top: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      backdrop-filter: blur(10px);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      gap: 6px;
+      box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.34);
     }
+    .waveform-flag-pills {
+      position: relative;
+      height: 22px;
+      margin: 0 64px;
+      display: none;
+    }
+    .waveform-flag-pills.visible { display: block; }
+    .wf-flag-pill {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 0.67rem;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.16);
+      color: #fde68a;
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wf-flag-pill.high {
+      border-color: rgba(248, 113, 113, 0.68);
+      background: rgba(239, 68, 68, 0.24);
+      color: #fecaca;
+    }
+    .wf-flag-pill:hover { filter: brightness(1.16); z-index: 5; }
+    /* Floating Glass Highlight-to-Listen Popover (Concept B) */
+    .highlight-popover {
+      display: none;
+      position: fixed;
+      z-index: 80;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 8px;
+      border-radius: 10px;
+      background: rgba(11, 22, 40, 0.96);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+    }
+    .highlight-popover.visible { display: inline-flex; }
     .player-controls {
       display: flex;
       align-items: center;
@@ -1239,18 +1720,21 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       background: linear-gradient(135deg, #d4a853, #b98934);
       color: #08101c;
     }
+    .tx-toolbar { flex-shrink: 0; padding: 7px 14px; }
+    .tx-filter-bar { flex-shrink: 0; padding: 6px 14px; }
+    .speaker-reanalyze-bar { flex-shrink: 0; }
     .exports-row {
-      padding: 8px 18px;
-      border-bottom: 1px solid var(--border-soft);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-      background: rgba(8,16,28,0.22);
+      padding: 0;
+      border-bottom: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+      background: transparent;
     }
     .tool-drawer {
       display: none;
-      padding: 12px 18px;
+      flex-shrink: 0;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border);
       background: rgba(13,24,41,0.92);
     }
@@ -1264,36 +1748,72 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 0.73rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 
-    /* Transcript Body (Diarization + Court Views — scrolls cleanly with parent #studio-active, zero double-scroll) */
+    /* Editorial Two-Column Gutter Follow-Along Transcript (Concept B + C) */
     .tx-body {
-      padding: 16px 18px 28px;
+      padding: 8px 14px 22px;
       user-select: text;
     }
     .turn-card {
       position: relative;
-      padding: 11px 14px;
-      border-radius: 11px;
-      border: 1px solid var(--border-soft);
-      background: rgba(8,16,28,0.58);
-      margin-bottom: 9px;
+      display: grid;
+      grid-template-columns: 186px minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      align-items: start;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      border-bottom-color: rgba(148, 163, 184, 0.08);
+      background: transparent;
+      margin-bottom: 2px;
       overflow: hidden;
       transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
     }
+    .turn-card:hover {
+      background: rgba(15, 27, 48, 0.42);
+      border-color: rgba(148, 163, 184, 0.14);
+    }
+    .turn-card.is-editing {
+      display: block;
+      border-color: var(--gold);
+      background: rgba(13, 24, 41, 0.85);
+      margin-bottom: 8px;
+    }
+    @media (max-width: 740px) {
+      .turn-card { display: block; padding: 10px 12px; }
+      .turn-gutter { flex-direction: row; align-items: center; margin-bottom: 5px; }
+    }
+    .turn-gutter {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      min-width: 0;
+    }
+    .turn-actions {
+      opacity: 0.45;
+      transition: opacity 0.14s ease;
+    }
+    .turn-card:hover .turn-actions,
+    .turn-card.playing .turn-actions,
+    .turn-card:focus-within .turn-actions {
+      opacity: 1;
+    }
     .turn-card.deferred-render {
       content-visibility: auto;
-      contain-intrinsic-size: auto none auto 94px;
+      contain-intrinsic-size: auto none auto 66px;
     }
     .turn-card.playing {
-      border-color: rgba(56, 189, 248, 0.72);
+      border-color: rgba(56, 189, 248, 0.78);
       background: linear-gradient(90deg, rgba(56,189,248,0.16), rgba(212,168,83,0.08));
-      box-shadow: inset 3.5px 0 0 var(--cyan), 0 0 0 1px rgba(56,189,248,0.22), 0 8px 24px rgba(0,0,0,0.28);
+      box-shadow: inset 3.5px 0 0 var(--cyan), 0 0 0 1px rgba(56,189,248,0.22), 0 8px 24px rgba(0,0,0,0.32);
+      margin: 4px 0 6px;
     }
     .turn-card.playing::after {
       content: "";
       position: absolute;
       left: 0;
       bottom: 0;
-      height: 2.5px;
+      height: 3px;
       width: var(--turn-progress, 0%);
       background: linear-gradient(90deg, var(--cyan), var(--gold));
       pointer-events: none;
@@ -1606,31 +2126,79 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
   </style>
 </head>
 <body class="vault-workspace-mode">
-  <div class="wrap">
-    <header class="topbar">
-      <div class="brand">
+  <button type="button" id="immersive-exit-pill" class="immersive-exit-pill" onclick="toggleImmersiveMode()" title="Exit Immersive Fullscreen (Esc or F)">✕ Exit Fullscreen (Esc)</button>
+
+  <!-- Floating Glass Highlight-to-Listen Popover (Concept B) -->
+  <div id="highlight-popover" class="highlight-popover" role="toolbar" aria-label="Highlighted transcript selection actions">
+    <button type="button" class="primary xs" onclick="playHighlightedSelection(false)">▶ Play Selection</button>
+    <button type="button" class="cyan xs" onclick="playHighlightedSelection(true)" title="Loop selection">⟳ Loop</button>
+    <button type="button" class="xs" onclick="saveHighlightedClip()">✂ Clip MP3</button>
+    <button type="button" class="ghost xs" onclick="clearHighlightSelection()" title="Dismiss">✕</button>
+  </div>
+
+  <div class="app-shell">
+    <!-- Far-Left Vertical Icon Navigation Rail (Concept C — reclaims full vertical height) -->
+    <nav class="icon-rail" aria-label="Primary studio navigation">
+      <button type="button" class="rail-brand-btn" onclick="switchTab('vault')" title="__TITLE__ — Vault &amp; Transcript Studio">
         <img src="/assets/logo.png" alt="__TITLE__" onerror="this.style.display='none'">
-        <div>
-          <h1>__TITLE__</h1>
-          <div class="sub">
-            Vault &amp; Transcript Studio · v__VERSION__ ·
-            <a href="__CANONICAL_URL__">__CANONICAL_URL__</a> ·
-            <a href="__SERVER_MANAGER_URL__">Server Manager</a>
-          </div>
-        </div>
-      </div>
-      <div class="topbar-right">
-        <button type="button" id="autosync-top-pill" class="pill idle" onclick="switchTab('accounts')" title="Click to manage live auto-sync accounts">
-          <span class="dot"></span>
-          <span id="autosync-top-label">Auto-Sync: Idle</span>
+      </button>
+
+      <div role="tablist" aria-label="Recorder Studio sections" id="main-tablist" aria-orientation="vertical">
+        <button type="button" role="tab" id="tab-btn-vault" aria-selected="true" aria-controls="panel-vault" tabindex="0" onclick="switchTab('vault')" title="Vault &amp; Transcripts">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span class="sr-only">Vault &amp; Transcripts</span>
+          <span class="tab-badge" id="badge-vault-count">0</span>
         </button>
-        <div id="exposure-pill" class="pill local">
-          <span class="dot"></span>
-          <span id="exposure-label">LOCAL ONLY</span>
-        </div>
-        <button type="button" class="primary sm" onclick="openConnectModal()">+ Add Account</button>
+        <button type="button" role="tab" id="tab-btn-accounts" aria-selected="false" aria-controls="panel-accounts" tabindex="-1" onclick="switchTab('accounts')" title="Accounts &amp; Auto-Sync">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span class="sr-only">Accounts &amp; Auto-Sync</span>
+          <span class="tab-badge" id="badge-acct-count">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-btn-hosting" aria-selected="false" aria-controls="panel-hosting" tabindex="-1" onclick="switchTab('hosting')" title="Hosting &amp; LAN">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 0 0 18"/><path d="M12 3a14 14 0 0 1 0 18"/></svg>
+          <span class="sr-only">Hosting &amp; LAN</span>
+        </button>
+        <button type="button" role="tab" id="tab-btn-health" aria-selected="false" aria-controls="panel-health" tabindex="-1" onclick="switchTab('health')" title="Privacy &amp; Vault Health">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z"/></svg>
+          <span class="sr-only">Privacy &amp; Vault Health</span>
+        </button>
       </div>
-    </header>
+
+      <div class="rail-bottom">
+        <button type="button" id="autosync-top-pill" class="pill idle rail-status-btn" onclick="switchTab('accounts')" title="Auto-Sync Status (click to manage)">
+          <span class="dot"></span>
+          <span id="autosync-top-label" class="rail-mini-lbl">Auto-Sync: Idle</span>
+        </button>
+        <div id="exposure-pill" class="pill local rail-status-btn" title="Network Exposure: LOCAL ONLY">
+          <span class="dot"></span>
+          <span id="exposure-label" class="rail-mini-lbl">LOCAL ONLY</span>
+        </div>
+        <button type="button" class="primary rail-add-btn" onclick="openConnectModal()" title="+ Add Account">
+          +<span class="sr-only">+ Add Account</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="app-main">
+      <div class="wrap">
+        <header class="topbar">
+          <div class="brand">
+            <img src="/assets/logo.png" alt="__TITLE__" onerror="this.style.display='none'">
+            <div>
+              <h1>__TITLE__</h1>
+              <div class="sub">
+                Vault &amp; Transcript Studio · v__VERSION__ ·
+                <a href="__CANONICAL_URL__">__CANONICAL_URL__</a> ·
+                <a href="__SERVER_MANAGER_URL__">Server Manager</a>
+              </div>
+            </div>
+          </div>
+          <div class="topbar-right">
+            <button type="button" class="primary sm" onclick="openConnectModal()">+ Add Account</button>
+          </div>
+        </header>
+
+        <div class="status-toast-strip"><div id="status-toast" class="toast" style="margin:0;"></div></div>
 
     <div id="loader" class="mokugyo-loader" aria-live="polite">
       <div class="mokugyo-stage">
@@ -1697,40 +2265,23 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="tabs-bar">
-      <div role="tablist" aria-label="Recorder Studio sections" id="main-tablist">
-        <button type="button" role="tab" id="tab-btn-vault" aria-selected="true" aria-controls="panel-vault" tabindex="0" onclick="switchTab('vault')">
-          Vault &amp; Transcripts <span class="tab-badge" id="badge-vault-count">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-btn-accounts" aria-selected="false" aria-controls="panel-accounts" tabindex="-1" onclick="switchTab('accounts')">
-          Accounts &amp; Auto-Sync <span class="tab-badge" id="badge-acct-count">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-btn-hosting" aria-selected="false" aria-controls="panel-hosting" tabindex="-1" onclick="switchTab('hosting')">
-          Hosting &amp; LAN
-        </button>
-        <button type="button" role="tab" id="tab-btn-health" aria-selected="false" aria-controls="panel-health" tabindex="-1" onclick="switchTab('health')">
-          Privacy &amp; Vault Health
-        </button>
-      </div>
-      <div id="status-toast" class="toast" style="margin:0;"></div>
-    </div>
-
     <!-- ================================================================ -->
-    <!-- TAB 1: VAULT & TRANSCRIPT STUDIO                                 -->
+    <!-- TAB 1: VAULT & TRANSCRIPT STUDIO (CONCEPT B + C HYBRID)          -->
     <!-- ================================================================ -->
     <section id="panel-vault" role="tabpanel" aria-labelledby="tab-btn-vault">
-      <div class="studio-grid">
-        <!-- Left Vault Explorer -->
-        <aside class="explorer" aria-label="Vault recordings list">
+      <div id="studio-grid" class="studio-grid">
+        <!-- Left Resizable & Minimizable Vault Explorer -->
+        <aside id="vault-explorer-pane" class="explorer" aria-label="Vault recordings list">
           <div class="explorer-head">
             <div class="explorer-head-top">
               <span class="explorer-title" style="white-space:nowrap;">Vault Recordings</span>
-              <div class="row" style="gap:6px; flex-wrap:nowrap;">
-                <span class="muted" id="vault-filter-count" style="font-size:0.76rem; white-space:nowrap;">—</span>
-                <button type="button" class="ghost xs" onclick="loadVaultList()" title="Refresh vault list">Refresh</button>
+              <div class="row" style="gap:5px; flex-wrap:nowrap;">
+                <span class="muted" id="vault-filter-count" style="font-size:0.74rem; white-space:nowrap;">—</span>
+                <button type="button" class="ghost xs" onclick="loadVaultList()" title="Refresh vault list">↻</button>
+                <button type="button" id="btn-minimize-left" class="ghost xs" onclick="toggleLeftPane()" title="Minimize Vault panel">«</button>
               </div>
             </div>
-            <button type="button" id="batch-smart-title-btn" class="sm" style="display:none; width:100%; justify-content:center; padding:5px 10px; font-size:0.76rem;" onclick="triggerBatchSmartTitle()" title="Generate concise relevant titles & gists for all timestamp-only recordings">✦ Smart-Title Generic Recordings</button>
+            <button type="button" id="batch-smart-title-btn" class="sm" style="display:none; width:100%; justify-content:center; padding:5px 10px; font-size:0.75rem;" onclick="triggerBatchSmartTitle()" title="Generate concise relevant titles & gists for all timestamp-only recordings">✦ Smart-Title Generic Recordings</button>
             <div id="batch-analyze-bar" class="batch-analyze-bar" role="status" aria-live="polite">
               <div id="batch-analyze-text">Generating smart titles &amp; gists…</div>
               <div class="sync-bar-track" style="margin-top:5px;">
@@ -1738,19 +2289,30 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
             </div>
             <input id="vault-search-input" class="explorer-search" type="search" placeholder="Search transcripts, titles, speakers…" oninput="debouncedVaultSearch()">
-            <select id="vault-account-select" aria-label="Filter recordings by account" onchange="onVaultAccountSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
-              <option value="">All Accounts</option>
-            </select>
-            <select id="vault-tag-select" aria-label="Filter recordings by content tag or status" onchange="onVaultTagSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
-              <option value="">All Tags &amp; Statuses</option>
-            </select>
+            <div class="quick-filter-row" role="group" aria-label="Quick vault filters">
+              <button type="button" class="qf-chip active" data-qf="all" onclick="setQuickVaultFilter('all')">All</button>
+              <button type="button" class="qf-chip qf-danger" data-qf="dv_abuse" onclick="setQuickVaultFilter('dv_abuse')">⚠ Safety</button>
+              <button type="button" class="qf-chip" data-qf="court_diarized" onclick="setQuickVaultFilter('court_diarized')">Court</button>
+              <button type="button" class="qf-chip" data-qf="google_draft" onclick="setQuickVaultFilter('google_draft')">Draft</button>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+              <select id="vault-account-select" aria-label="Filter recordings by account" onchange="onVaultAccountSelect(this.value)" style="width:100%; padding:5px 7px; font-size:0.76rem;">
+                <option value="">All Accounts</option>
+              </select>
+              <select id="vault-tag-select" aria-label="Filter recordings by content tag or status" onchange="onVaultTagSelect(this.value)" style="width:100%; padding:5px 7px; font-size:0.76rem;">
+                <option value="">All Tags</option>
+              </select>
+            </div>
           </div>
           <div id="vault-list" class="vault-list">
             <div class="muted" style="padding:18px; text-align:center;">Loading recordings…</div>
           </div>
         </aside>
 
-        <!-- Right Audio + Transcript Studio -->
+        <!-- Left Draggable Splitter -->
+        <div id="resizer-left" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Vault panel" tabindex="0" title="Drag to resize Vault panel (double-click to reset)"></div>
+
+        <!-- Center Audio + Follow-Along Transcript Hero Stage -->
         <main class="studio-pane" aria-label="Recording playback and transcript editor">
           <div id="studio-empty" class="studio-empty">
             <img src="/assets/logo.png" alt="" style="width:56px; height:56px; opacity:0.6; margin-bottom:10px;" onerror="this.style.display='none'">
@@ -1761,6 +2323,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
 
           <div id="studio-active" style="display:none;">
+            <!-- Razor-Slim Single-Row Recording Header + Layout Controls -->
             <div class="studio-head">
               <div class="studio-title-row">
                 <div class="studio-title-main">
@@ -1770,12 +2333,18 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <button type="button" id="studio-rename-btn" class="ghost xs" onclick="startInlineRename()" title="Rename this recording title (modified titles stay permanently)">✎ Rename</button>
                 </div>
                 <div class="row" style="gap:6px; align-items:center; flex-shrink:0;">
-                  <select id="studio-tx-profile" aria-label="GPU transcription quality profile" style="padding:5px 8px; font-size:0.76rem;">
-                    <option value="dual" selected>GPU: Dual (Recommended)</option>
+                  <select id="studio-tx-profile" aria-label="GPU transcription quality profile" style="padding:4px 7px; font-size:0.74rem;">
+                    <option value="dual" selected>GPU: Dual</option>
                     <option value="court">GPU: Court Max</option>
                     <option value="fast">GPU: Fast</option>
                   </select>
-                  <button type="button" id="studio-transcribe-btn" class="cyan sm" onclick="triggerStudioTranscribe()">Transcribe (GPU)</button>
+                  <button type="button" id="studio-transcribe-btn" class="cyan xs" onclick="triggerStudioTranscribe()">Transcribe (GPU)</button>
+                  <div class="layout-ctrl-group" role="group" aria-label="Workspace layout controls">
+                    <button type="button" id="btn-layout-left" class="layout-ctrl-btn active" onclick="toggleLeftPane()" title="Toggle Vault panel">◧</button>
+                    <button type="button" id="btn-layout-right" class="layout-ctrl-btn active" onclick="toggleRightPane()" title="Toggle Inspector panel">◨</button>
+                    <button type="button" id="btn-layout-theater" class="layout-ctrl-btn" onclick="toggleTheaterMode()" title="Theater Mode — full-width main workspace (T)">⛶ Theater</button>
+                    <button type="button" id="btn-layout-fullscreen" class="layout-ctrl-btn" onclick="toggleImmersiveMode()" title="Immersive Fullscreen Mode (F)">⤢</button>
+                  </div>
                 </div>
               </div>
               <form id="studio-rename-form" class="inline-rename-form" onsubmit="submitInlineRename(event)">
@@ -1794,7 +2363,6 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <button type="button" class="ghost xs" onclick="refreshStudioAnalysis(true)" title="Re-analyze (uses running local LLM if available)">Re-Analyze</button>
                 </div>
               </div>
-              <div id="studio-tags-bar" class="studio-tags-bar"></div>
               <div id="studio-transcribing-note" class="tx-live-note" role="status" aria-live="polite">
                 <div class="mokugyo-stage" style="width:30px; height:30px;">
                   <div class="mokugyo-ripple"></div>
@@ -1805,72 +2373,14 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
             </div>
 
-            <!-- Sticky Audio Player + Interactive Speaker-Colored Waveform + Highlight-to-Listen Dock -->
-            <div class="player-dock">
-              <audio id="studio-audio" preload="none" style="display:none;"></audio>
-              <div class="player-controls">
-                <button type="button" id="play-pause-btn" class="primary sm" onclick="togglePlayPause()" title="Play / Pause (Space)">▶ Play</button>
-                <button type="button" class="ghost xs" onclick="jumpTurnDelta(-1)" title="Previous speaker turn (J)">⏮</button>
-                <button type="button" class="ghost xs" onclick="seekRelative(-5)" title="Rewind 5 seconds (←)">↺ -5s</button>
-                <button type="button" class="ghost xs" onclick="seekRelative(10)" title="Forward 10 seconds (→)">↻ +10s</button>
-                <button type="button" class="ghost xs" onclick="jumpTurnDelta(1)" title="Next speaker turn (K)">⏭</button>
-                <select id="speed-select" aria-label="Playback speed" onchange="setPlaybackSpeed(this.value)" style="padding:4px 7px; font-size:0.76rem;">
-                  <option value="0.75">0.75×</option>
-                  <option value="1" selected>1.0×</option>
-                  <option value="1.25">1.25×</option>
-                  <option value="1.5">1.5×</option>
-                  <option value="2">2.0×</option>
-                </select>
-                <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer; margin-left:2px;">
-                  <input type="checkbox" id="follow-turn-cb" checked style="accent-color:var(--cyan);"> Follow
-                </label>
-                <button type="button" id="now-speaking-pill" class="now-speaking-pill" style="display:none;" onclick="scrollToActiveTurn(true)" title="Click to center the currently playing turn">
-                  <span class="eq-bars" aria-hidden="true"><span></span><span></span><span></span></span>
-                  <span id="now-speaking-text">—</span>
-                </button>
-                <button type="button" id="kbd-legend-btn" class="ghost xs" style="margin-left:auto;" onclick="toggleKbdLegend()" title="Keyboard shortcuts">⌨ Keys</button>
-              </div>
-              <div class="player-scrub-row">
-                <span id="player-cur-time" class="player-time">00:00</span>
-                <div id="waveform-wrap" class="waveform-wrap" title="Click or drag anywhere on the speaker-colored timeline to jump; red/amber pins mark safety/forensics moments">
-                  <canvas id="player-timeline-canvas" class="waveform-canvas"></canvas>
-                  <span id="waveform-hover-tip" class="waveform-hover-tip">00:00</span>
-                  <input id="player-scrubber" class="scrubber" type="range" aria-label="Audio playback timeline" min="0" max="100" step="0.05" value="0" oninput="onScrubInput(this.value)">
-                </div>
-                <span id="player-dur-time" class="player-time right">00:00</span>
-              </div>
-              <div id="kbd-legend" class="kbd-legend">
-                <span><span class="kbd-key">Space</span>Play / Pause</span>
-                <span><span class="kbd-key">←</span><span class="kbd-key">→</span>±5s</span>
-                <span><span class="kbd-key">J</span><span class="kbd-key">K</span>Prev / Next Turn</span>
-                <span><span class="kbd-key">[</span><span class="kbd-key">]</span>Speed</span>
-                <span><span class="kbd-key">/</span>Filter Transcript</span>
-                <span class="muted" style="margin-left:auto; font-size:0.72rem;">Tip: Highlight any transcript text to listen or save an MP3 clip</span>
-              </div>
-
-              <!-- Dynamic Highlight-to-Listen Selection Bar -->
-              <div id="highlight-bar" class="highlight-bar" aria-live="polite">
-                <div class="row" style="gap:8px; min-width:0; flex:1;">
-                  <span class="mono" id="highlight-range-label" style="color:var(--cyan); font-weight:700; font-size:0.80rem;">00:00 → 00:00</span>
-                  <span id="highlight-text-preview" class="highlight-preview"></span>
-                </div>
-                <div class="row" style="gap:6px;">
-                  <button type="button" class="primary sm" onclick="playHighlightedSelection(false)">▶ Play Highlight</button>
-                  <button type="button" class="cyan sm" onclick="playHighlightedSelection(true)">⟳ Loop</button>
-                  <button type="button" class="sm" onclick="saveHighlightedClip()">✂ Save MP3 Clip</button>
-                  <button type="button" class="ghost xs" onclick="clearHighlightSelection()">✕</button>
-                </div>
-              </div>
-              <div id="clip-download-banner" class="toast" style="margin:0; display:none;"></div>
-            </div>
-
-            <!-- Concise Gist, Sentiment, Vibe & Safety/Forensics Summary Card -->
+            <!-- Collapsible Full-Width Summary Accordion Strip (Collapsed by Default, Whole Row Clickable) -->
             <div id="studio-gist-card" class="gist-card" style="display:none;">
               <div id="gist-head-row" class="gist-head" role="button" tabindex="0" aria-expanded="false" title="Click anywhere on this row to expand or hide the summary" onclick="toggleGistCard()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleGistCard();}">
                 <div class="gist-head-left">
                   <span class="gist-title">✦ Gist, Vibe &amp; Forensics Summary</span>
                   <span id="gist-sentiment-pill" class="sentiment-pill">Calm / Neutral</span>
                   <span id="gist-engine-pill" class="engine-pill">Local Analyzer</span>
+                  <span id="gist-flags-badge" class="muted" style="font-size:0.73rem;"></span>
                 </div>
                 <div class="row" style="gap:6px;">
                   <button type="button" id="gist-refresh-btn" class="cyan xs" onclick="event.stopPropagation(); refreshStudioAnalysis(true)" title="Re-run analysis (automatically uses a running local LLM from Roshi Model Manager if loaded)">✦ Refresh / LLM Analyze</button>
@@ -1880,17 +2390,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div id="gist-body" class="gist-body collapsed"></div>
             </div>
 
-            <!-- Transcript View Switcher + Edit Tools -->
+            <!-- Compact Transcript View Switcher + Edit Tools -->
             <div class="tx-toolbar">
               <div class="segmented" role="group" aria-label="Transcript view format">
                 <button type="button" id="view-diarization-btn" class="active" onclick="setTranscriptView('diarization')">Speaker Diarization</button>
                 <button type="button" id="view-court-btn" onclick="setTranscriptView('court')">Court-Reporter Style</button>
               </div>
-              <div class="row" style="gap:6px;">
-                <button type="button" class="cyan sm" onclick="toggleDrawer('find-replace-drawer')">Find &amp; Replace</button>
-                <button type="button" class="sm" onclick="toggleDrawer('rename-speaker-drawer')">Rename Speaker</button>
-                <button type="button" id="btn-reanalyze-speakers" class="sm" onclick="reanalyzeStudioSpeakers('fast')" title="Propagate speaker edits & re-infer speaker names across all turns">✦ Re-Analyze Speakers</button>
-                <button type="button" id="btn-reanalyze-audio" class="ghost sm" onclick="toggleDrawer('reanalyze-audio-drawer')" title="Discard unwanted edits or run a full fresh audio re-analysis from scratch">↺ Re-Analyze Audio</button>
+              <div class="row" style="gap:5px;">
+                <button type="button" class="cyan xs" onclick="toggleDrawer('find-replace-drawer')">Find &amp; Replace</button>
+                <button type="button" class="xs" onclick="toggleDrawer('rename-speaker-drawer')">Rename Speaker</button>
+                <button type="button" id="btn-reanalyze-speakers" class="xs" onclick="reanalyzeStudioSpeakers('fast')" title="Propagate speaker edits & re-infer speaker names across all turns">✦ Re-Analyze Speakers</button>
+                <button type="button" id="btn-reanalyze-audio" class="ghost xs" onclick="toggleDrawer('reanalyze-audio-drawer')" title="Discard unwanted edits or run a full fresh audio re-analysis from scratch">↺ Re-Analyze Audio</button>
               </div>
             </div>
 
@@ -1915,9 +2425,6 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <span id="tx-filter-match-count" class="muted" style="font-size:0.74rem; white-space:nowrap;"></span>
               </div>
             </div>
-
-            <!-- Exports Bar -->
-            <div id="studio-exports-row" class="exports-row" style="display:none;"></div>
 
             <!-- Find & Replace Drawer -->
             <div id="find-replace-drawer" class="tool-drawer">
@@ -1954,7 +2461,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <button type="button" class="cyan sm" onclick="reanalyzeStudioSpeakers('gpu_rediarize')" title="Re-run local GPU Nemotron diarization seeded with your current speaker names">⟳ Re-Diarize with Roster (GPU)</button>
                 <button type="button" class="ghost sm" onclick="toggleDrawer('rename-speaker-drawer')">Close</button>
               </div>
-              <div class="muted" style="font-size:0.75rem; margin-top:6px;">Non-destructively updates speaker labels across every transcript version and linked court deliverables. After renaming, you can re-analyze speaker clusters or re-diarize the audio on GPU with your updated roster.</div>
+              <div class="muted" style="font-size:0.75rem; margin-top:6px;">Non-destructively updates speaker labels across every transcript version and linked court deliverables.</div>
             </div>
 
             <!-- Full Audio Re-Analyze / Reset Unwanted Modifications Drawer -->
@@ -1998,12 +2505,114 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div class="muted" style="font-size:0.73rem; margin-top:8px;">Chain-of-custody protected: your original SHA-256 audio file and <code>google_transcript.json</code> backup are never deleted.</div>
             </div>
 
-            <div id="tx-sync-toast" class="toast" style="padding:0 18px;"></div>
+            <!-- Dedicated Scrollable Follow-Along Transcript Viewport -->
+            <div id="transcript-scroll-wrap" class="transcript-scroll-wrap">
+              <div id="tx-sync-toast" class="toast" style="padding:0 14px;"></div>
+              <div id="transcript-body" class="tx-body"></div>
+            </div>
 
-            <!-- Transcript Display Container -->
-            <div id="transcript-body" class="tx-body"></div>
+            <!-- Docked Bottom DAW Audio Player + Speaker-Colored Waveform + Labeled Forensic Pins (Concept B + C) -->
+            <div class="player-dock">
+              <audio id="studio-audio" preload="none" style="display:none;"></audio>
+              <div id="kbd-legend" class="kbd-legend">
+                <span><span class="kbd-key">Space</span>Play / Pause</span>
+                <span><span class="kbd-key">←</span><span class="kbd-key">→</span>±5s</span>
+                <span><span class="kbd-key">J</span><span class="kbd-key">K</span>Prev / Next Turn</span>
+                <span><span class="kbd-key">[</span><span class="kbd-key">]</span>Speed</span>
+                <span><span class="kbd-key">/</span>Filter</span>
+                <span><span class="kbd-key">T</span>Theater</span>
+                <span><span class="kbd-key">F</span>Fullscreen</span>
+              </div>
+              <!-- Dynamic Highlight-to-Listen Selection Bar -->
+              <div id="highlight-bar" class="highlight-bar" aria-live="polite">
+                <div class="row" style="gap:8px; min-width:0; flex:1;">
+                  <span class="mono" id="highlight-range-label" style="color:var(--cyan); font-weight:700; font-size:0.78rem;">00:00 → 00:00</span>
+                  <span id="highlight-text-preview" class="highlight-preview"></span>
+                </div>
+                <div class="row" style="gap:5px;">
+                  <button type="button" class="primary xs" onclick="playHighlightedSelection(false)">▶ Play Highlight</button>
+                  <button type="button" class="cyan xs" onclick="playHighlightedSelection(true)">⟳ Loop</button>
+                  <button type="button" class="xs" onclick="saveHighlightedClip()">✂ Save MP3 Clip</button>
+                  <button type="button" class="ghost xs" onclick="clearHighlightSelection()">✕</button>
+                </div>
+              </div>
+              <div id="clip-download-banner" class="toast" style="margin:0; display:none;"></div>
+
+              <div class="player-controls">
+                <button type="button" id="play-pause-btn" class="primary sm" onclick="togglePlayPause()" title="Play / Pause (Space)">▶ Play</button>
+                <button type="button" class="ghost xs" onclick="jumpTurnDelta(-1)" title="Previous speaker turn (J)">⏮</button>
+                <button type="button" class="ghost xs" onclick="seekRelative(-5)" title="Rewind 5 seconds (←)">↺ -5s</button>
+                <button type="button" class="ghost xs" onclick="seekRelative(10)" title="Forward 10 seconds (→)">↻ +10s</button>
+                <button type="button" class="ghost xs" onclick="jumpTurnDelta(1)" title="Next speaker turn (K)">⏭</button>
+                <select id="speed-select" aria-label="Playback speed" onchange="setPlaybackSpeed(this.value)" style="padding:4px 7px; font-size:0.76rem;">
+                  <option value="0.75">0.75×</option>
+                  <option value="1" selected>1.0×</option>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2.0×</option>
+                </select>
+                <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer; margin-left:2px;">
+                  <input type="checkbox" id="follow-turn-cb" checked style="accent-color:var(--cyan);"> Follow
+                </label>
+                <button type="button" id="now-speaking-pill" class="now-speaking-pill" style="display:none;" onclick="scrollToActiveTurn(true)" title="Click to center the currently playing turn">
+                  <span class="eq-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+                  <span id="now-speaking-text">—</span>
+                </button>
+                <button type="button" id="kbd-legend-btn" class="ghost xs" style="margin-left:auto;" onclick="toggleKbdLegend()" title="Keyboard shortcuts">⌨ Keys</button>
+              </div>
+              <div id="waveform-flag-pills" class="waveform-flag-pills" aria-label="Forensic timeline jump pins"></div>
+              <div class="player-scrub-row">
+                <span id="player-cur-time" class="player-time">00:00</span>
+                <div id="waveform-wrap" class="waveform-wrap" title="Click or drag anywhere on the speaker-colored timeline to jump; red/amber pins mark safety/forensics moments">
+                  <canvas id="player-timeline-canvas" class="waveform-canvas"></canvas>
+                  <span id="waveform-hover-tip" class="waveform-hover-tip">00:00</span>
+                  <input id="player-scrubber" class="scrubber" type="range" aria-label="Audio playback timeline" min="0" max="100" step="0.05" value="0" oninput="onScrubInput(this.value)">
+                </div>
+                <span id="player-dur-time" class="player-time right">00:00</span>
+              </div>
+            </div>
           </div>
         </main>
+
+        <!-- Right Draggable Splitter -->
+        <div id="resizer-right" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Inspector panel" tabindex="0" title="Drag to resize Inspector panel (double-click to reset)"></div>
+
+        <!-- Right Resizable & Minimizable Forensics, Talk-Time, Exports & Tags Inspector Rail (Concept C) -->
+        <aside id="inspector-rail" class="inspector-rail" aria-label="Speaker talk-time, forensic bookmarks, exports, and tags">
+          <div class="inspector-head">
+            <span class="inspector-title">Studio Inspector</span>
+            <button type="button" id="btn-minimize-right" class="ghost xs" onclick="toggleRightPane()" title="Minimize Inspector panel">»</button>
+          </div>
+          <div class="inspector-scroll">
+            <div class="insp-card" id="inspector-talktime-card">
+              <div class="insp-card-title">Speaker Talk-Time <span class="muted" id="insp-turn-total" style="font-size:0.70rem; text-transform:none;"></span></div>
+              <div id="inspector-talktime-bar" class="talktime-bar"></div>
+              <div id="inspector-talktime-rows"></div>
+            </div>
+
+            <div class="insp-card" id="inspector-bookmarks-card">
+              <div class="insp-card-title">Forensic Bookmarks <span class="muted" id="insp-bm-count" style="font-size:0.70rem; text-transform:none;"></span></div>
+              <div id="inspector-bookmarks-list" class="bm-list">
+                <div class="muted" style="font-size:0.75rem;">Select a recording to view clickable forensic jump bookmarks.</div>
+              </div>
+            </div>
+
+            <div class="insp-card" id="inspector-exports-card">
+              <div class="insp-card-title">Synced Exports</div>
+              <div id="studio-exports-row" class="exports-row insp-exports-grid" style="display:none;"></div>
+            </div>
+
+            <div class="insp-card" id="inspector-tags-card">
+              <button type="button" class="insp-tags-toggle" id="insp-tags-toggle" onclick="toggleInspectorTags()" aria-expanded="false">
+                <span>Tags <span id="insp-tags-count" class="muted" style="font-weight:600;">(0)</span></span>
+                <span id="insp-tags-arrow">▾</span>
+              </button>
+              <div id="insp-tags-body" class="insp-tags-body collapsed">
+                <div id="studio-tags-bar" class="studio-tags-bar" style="margin-top:8px;"></div>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
     </section>
 
@@ -2188,6 +2797,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         </p>
       </div>
     </section>
+      </div>
+    </div>
   </div>
 
   <!-- Connect Account Modal (Roshi Live-Browser Google Web-Mode Standard) -->
@@ -2784,17 +3395,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const badges = document.createElement('div');
         badges.className = 'vi-badges';
         const ctags = Array.isArray(rec.content_tags) ? rec.content_tags : [];
-        ctags.slice(0, 4).forEach((tg) => {
+        ctags.slice(0, 3).forEach((tg) => {
           const t = document.createElement('span');
           t.className = 'mini-tag ' + tagCssClass(tg);
           t.textContent = tg.label;
           badges.appendChild(t);
         });
-        if (ctags.length > 4) {
+        if (ctags.length > 3) {
           const more = document.createElement('span');
           more.className = 'mini-tag';
-          more.textContent = '+' + (ctags.length - 4);
-          more.title = ctags.slice(4).map((x) => x.label).join(', ');
+          more.textContent = '+' + (ctags.length - 3);
+          more.title = ctags.slice(3).map((x) => x.label).join(', ');
           badges.appendChild(more);
         }
         if (rec.account_connected) {
@@ -2871,6 +3482,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!bar) return;
       bar.innerHTML = '';
       const ctags = Array.isArray(studio.content_tags) ? studio.content_tags : [];
+      const tcEl = document.getElementById('insp-tags-count');
+      if (tcEl) tcEl.textContent = '(' + ctags.length + ')';
       ctags.forEach((tg) => {
         const pill = document.createElement('span');
         pill.className = 'studio-tag-pill mini-tag ' + tagCssClass(tg);
@@ -3083,6 +3696,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (engPill) {
         engPill.textContent = an.engine || 'Local Fast Forensic Analyzer';
       }
+      const flList = Array.isArray(an.noteworthy_flags) ? an.noteworthy_flags : [];
+      const flBadge = document.getElementById('gist-flags-badge');
+      if (flBadge) {
+        flBadge.textContent = flList.length ? ('· ' + flList.length + ' Flag' + (flList.length === 1 ? '' : 's') + ' Detected') : '';
+      }
       if (togBtn) togBtn.textContent = gistCollapsed ? 'Show ▾' : 'Hide ▴';
       const head = document.getElementById('gist-head-row');
       if (head) head.setAttribute('aria-expanded', gistCollapsed ? 'false' : 'true');
@@ -3173,7 +3791,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     function renderStudio(studio) {
       currentStudio = studio;
       document.getElementById('studio-empty').style.display = 'none';
-      document.getElementById('studio-active').style.display = 'block';
+      document.getElementById('studio-active').style.display = 'flex';
       cancelInlineRename();
 
       const rec = studio.recording || {};
@@ -3314,9 +3932,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       buildWaveformModel(studio);
       drawWaveformTimeline();
+      renderWaveformFlagPills();
       renderSpeakerFilterChips(studio);
+      renderInspectorTalkTime(studio);
+      renderInspectorBookmarks(studio);
       renderTranscriptBody();
       updateNowSpeakingPill(lastActiveTurnIdx);
+      const tCountEl = document.getElementById('insp-tags-count');
+      if (tCountEl) {
+        const tagCount = Array.isArray(studio.content_tags) ? studio.content_tags.length : 0;
+        tCountEl.textContent = '(' + tagCount + ')';
+      }
     }
 
     function renderExportsRow(exportsList) {
@@ -3326,17 +3952,173 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         row.innerHTML = '';
         return;
       }
-      row.style.display = 'flex';
-      row.innerHTML = '<span class="muted" style="font-size:0.75rem; font-weight:700; margin-right:4px;">SYNCED EXPORTS:</span>';
+      row.style.display = 'grid';
+      row.innerHTML = '';
       exportsList.forEach((exp) => {
         const a = document.createElement('a');
-        a.className = 'btn ghost xs';
+        a.className = 'btn ghost xs export-chip';
         a.href = withQueryToken(exp.url);
         a.download = exp.filename || '';
-        a.textContent = exp.label + (exp.size_bytes ? ' (' + Math.max(1, Math.round(exp.size_bytes / 1024)) + ' KB)' : '');
-        a.title = 'Download ' + (exp.filename || exp.label);
+        a.textContent = exp.label;
+        a.title = 'Download ' + (exp.filename || exp.label) + (exp.size_bytes ? ' (' + Math.max(1, Math.round(exp.size_bytes / 1024)) + ' KB)' : '');
         row.appendChild(a);
       });
+    }
+
+    function toggleInspectorTags() {
+      const body = document.getElementById('insp-tags-body');
+      const btn = document.getElementById('insp-tags-toggle');
+      const arrow = document.getElementById('insp-tags-arrow');
+      if (!body) return;
+      const collapsed = body.classList.toggle('collapsed');
+      if (btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      if (arrow) arrow.textContent = collapsed ? '▾' : '▴';
+    }
+
+    function renderInspectorTalkTime(studio) {
+      const bar = document.getElementById('inspector-talktime-bar');
+      const rows = document.getElementById('inspector-talktime-rows');
+      const totEl = document.getElementById('insp-turn-total');
+      if (!bar || !rows) return;
+      const turns = Array.isArray(studio && studio.turns) ? studio.turns : [];
+      const speakers = Array.isArray(studio && studio.speakers) ? studio.speakers : [];
+      bar.innerHTML = '';
+      rows.innerHTML = '';
+      if (totEl) totEl.textContent = turns.length ? (turns.length + ' turns') : '';
+      if (!turns.length) {
+        rows.innerHTML = '<div class="muted" style="font-size:0.74rem;">No turns yet.</div>';
+        return;
+      }
+      const durBySp = {};
+      const cntBySp = {};
+      let totalDur = 0;
+      turns.forEach((t) => {
+        const sp = String(t.speaker || 'Speaker 1').trim() || 'Speaker 1';
+        const d = Math.max(0.4, (Number(t.end_ms || t.start_ms || 0) - Number(t.start_ms || 0)) / 1000);
+        durBySp[sp] = (durBySp[sp] || 0) + d;
+        cntBySp[sp] = (cntBySp[sp] || 0) + 1;
+        totalDur += d;
+      });
+      const ordered = Object.keys(durBySp).sort((a, b) => durBySp[b] - durBySp[a]);
+      ordered.forEach((sp) => {
+        const pct = totalDur > 0 ? Math.max(1, Math.round((durBySp[sp] / totalDur) * 100)) : 0;
+        const col = speakerHexColor(sp, speakers);
+        const seg = document.createElement('div');
+        seg.className = 'talktime-seg';
+        seg.style.width = pct + '%';
+        seg.style.background = col;
+        seg.title = sp + ': ' + pct + '% (' + cntBySp[sp] + ' turns) — click to filter';
+        seg.onclick = () => setSpeakerFilter(txSpeakerFilter === sp ? '' : sp);
+        bar.appendChild(seg);
+
+        const r = document.createElement('div');
+        r.className = 'talktime-row' + (txSpeakerFilter === sp ? ' active' : '');
+        r.title = 'Click to filter turns by ' + sp;
+        r.onclick = () => setSpeakerFilter(txSpeakerFilter === sp ? '' : sp);
+        r.innerHTML =
+          '<span style="display:inline-flex; align-items:center; gap:6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' +
+            '<span class="sp-dot" style="background:' + col + ';"></span>' +
+            '<span style="overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(sp) + '</span>' +
+          '</span>' +
+          '<span class="mono muted" style="font-size:0.72rem; flex-shrink:0;">' + pct + '%</span>';
+        rows.appendChild(r);
+      });
+    }
+
+    function renderInspectorBookmarks(studio) {
+      const list = document.getElementById('inspector-bookmarks-list');
+      const cnt = document.getElementById('insp-bm-count');
+      if (!list) return;
+      list.innerHTML = '';
+      const flags = (studio && studio.analysis && Array.isArray(studio.analysis.noteworthy_flags))
+        ? studio.analysis.noteworthy_flags : [];
+      const items = [];
+      flags.forEach((fl) => {
+        const high = fl.severity === 'high';
+        const shortLbl = String(fl.label || 'Flag').split('/')[0].trim();
+        (fl.evidence || []).slice(0, 3).forEach((ev) => {
+          const sec = ev.start_seconds !== undefined && ev.start_seconds !== null
+            ? Number(ev.start_seconds)
+            : (Number(ev.start_ms || 0) / 1000);
+          items.push({
+            sec: Number.isFinite(sec) ? Math.max(0, sec) : 0,
+            ts: ev.timestamp || fmtTime(Number.isFinite(sec) ? Math.max(0, sec) : 0),
+            label: shortLbl,
+            fullLabel: fl.label || shortLbl,
+            high,
+            quote: ev.text || '',
+            speaker: ev.speaker || ''
+          });
+        });
+      });
+      items.sort((a, b) => a.sec - b.sec);
+      if (cnt) cnt.textContent = items.length ? (items.length + ' pins') : '';
+      if (!items.length) {
+        list.innerHTML = '<div class="muted" style="font-size:0.74rem;">No safety or legal flags detected in this recording.</div>';
+        return;
+      }
+      items.slice(0, 12).forEach((it) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'bm-item';
+        b.title = (it.speaker ? (it.speaker + ': ') : '') + it.quote;
+        b.onclick = () => {
+          playFromSeconds(it.sec);
+          setTimeout(() => scrollToActiveTurn(true), 120);
+        };
+        b.innerHTML =
+          '<span class="bm-ts">▶ ' + escapeHtml(it.ts) + '</span>' +
+          '<span class="bm-pill ' + (it.high ? 'high' : 'med') + '">' + (it.high ? '⚠ ' : '★ ') + escapeHtml(it.label) + '</span>';
+        list.appendChild(b);
+      });
+    }
+
+    function renderWaveformFlagPills() {
+      const wrap = document.getElementById('waveform-flag-pills');
+      if (!wrap) return;
+      wrap.innerHTML = '';
+      if (!waveformFlags.length || !waveformDuration) {
+        wrap.classList.remove('visible');
+        return;
+      }
+      // Pick up to 4 well-spaced representative forensic flag pins so labels never collide
+      const sorted = [...waveformFlags].sort((a, b) => (b.high ? 1 : 0) - (a.high ? 1 : 0) || a.sec - b.sec);
+      const chosen = [];
+      sorted.forEach((fl) => {
+        const pct = Math.max(6, Math.min(94, (fl.sec / Math.max(1, waveformDuration)) * 100));
+        if (chosen.every((c) => Math.abs(c.pct - pct) >= 18) && chosen.length < 4) {
+          chosen.push({ ...fl, pct });
+        }
+      });
+      if (!chosen.length) {
+        wrap.classList.remove('visible');
+        return;
+      }
+      wrap.classList.add('visible');
+      chosen.sort((a, b) => a.pct - b.pct).forEach((fl) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wf-flag-pill' + (fl.high ? ' high' : '');
+        btn.style.left = fl.pct.toFixed(1) + '%';
+        const shortLbl = String(fl.label || 'Flag').split('/')[0].trim();
+        btn.textContent = (fl.high ? '⚠ ' : '★ ') + fmtTime(fl.sec) + ' ' + shortLbl;
+        btn.title = 'Jump to ' + fmtTime(fl.sec) + ' — ' + fl.label;
+        btn.onclick = () => {
+          playFromSeconds(fl.sec);
+          setTimeout(() => scrollToActiveTurn(true), 120);
+        };
+        wrap.appendChild(btn);
+      });
+    }
+
+    function setQuickVaultFilter(tagKey) {
+      selectedTagFilter = (tagKey === 'all') ? '' : tagKey;
+      const sel = document.getElementById('vault-tag-select');
+      if (sel) sel.value = selectedTagFilter;
+      document.querySelectorAll('.qf-chip').forEach((ch) => {
+        ch.classList.toggle('active', ch.dataset.qf === tagKey);
+      });
+      loadVaultList();
     }
 
     function setTranscriptView(mode) {
@@ -3511,7 +4293,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function setSpeakerFilter(sp) {
       txSpeakerFilter = sp || '';
-      if (currentStudio) renderSpeakerFilterChips(currentStudio);
+      if (currentStudio) {
+        renderSpeakerFilterChips(currentStudio);
+        renderInspectorTalkTime(currentStudio);
+      }
       renderTranscriptBody();
     }
 
@@ -3641,58 +4426,44 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       let renderedCount = 0;
       studio.turns.forEach((t, idx) => {
         if (matchedSet && !matchedSet.has(idx)) return;
+        const isEditing = editingTurnIndex === idx;
         const card = document.createElement('div');
-        card.className = 'turn-card' + (renderedCount >= 18 ? ' deferred-render' : '');
+        card.className = 'turn-card' + (renderedCount >= 18 ? ' deferred-render' : '') + (isEditing ? ' is-editing' : '');
         renderedCount++;
         card.dataset.turnIdx = String(idx);
         card.dataset.startMs = String(t.start_ms || 0);
         card.dataset.endMs = String(t.end_ms || t.start_ms || 0);
 
-        const head = document.createElement('div');
-        head.className = 'turn-head';
-
-        const left = document.createElement('div');
-        left.className = 'turn-head-left';
+        const gutter = document.createElement('div');
+        gutter.className = 'turn-gutter';
 
         const sp = document.createElement('span');
         sp.className = 'speaker-pill' + speakerColorClass(t.speaker, speakers);
         sp.textContent = t.speaker || 'Speaker 1';
-        left.appendChild(sp);
+        gutter.appendChild(sp);
 
+        const tsRow = document.createElement('div');
+        tsRow.className = 'row';
+        tsRow.style.gap = '5px';
         const ts = document.createElement('button');
         ts.type = 'button';
         ts.className = 'ts-btn';
         ts.textContent = '▶ ' + fmtTime((t.start_ms || 0) / 1000) + ' – ' + fmtTime((t.end_ms || 0) / 1000);
         ts.title = 'Play from this turn';
         ts.onclick = () => playFromSeconds((t.start_ms || 0) / 1000);
-        left.appendChild(ts);
+        tsRow.appendChild(ts);
 
         if (t.edited) {
           const eb = document.createElement('span');
           eb.className = 'edited-badge';
           eb.textContent = 'Edited';
           eb.title = t.raw_text ? ('Original: ' + t.raw_text) : 'Manually corrected';
-          left.appendChild(eb);
+          tsRow.appendChild(eb);
         }
+        gutter.appendChild(tsRow);
+        card.appendChild(gutter);
 
-        const right = document.createElement('div');
-        right.className = 'row';
-        right.style.gap = '6px';
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'ghost xs';
-        editBtn.textContent = editingTurnIndex === idx ? 'Cancel' : 'Edit';
-        editBtn.onclick = () => {
-          editingTurnIndex = editingTurnIndex === idx ? null : idx;
-          renderTranscriptBody();
-        };
-        right.appendChild(editBtn);
-
-        head.appendChild(left);
-        head.appendChild(right);
-        card.appendChild(head);
-
-        if (editingTurnIndex === idx) {
+        if (isEditing) {
           card.appendChild(buildInlineTurnEditor(t, idx, ''));
         } else {
           const textDiv = document.createElement('div');
@@ -3706,6 +4477,19 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
             textDiv.textContent = t.text || '';
           }
           card.appendChild(textDiv);
+
+          const actions = document.createElement('div');
+          actions.className = 'turn-actions';
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'ghost xs';
+          editBtn.textContent = 'Edit';
+          editBtn.onclick = () => {
+            editingTurnIndex = idx;
+            renderTranscriptBody();
+          };
+          actions.appendChild(editBtn);
+          card.appendChild(actions);
         }
 
         body.appendChild(card);
@@ -3973,10 +4757,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!body || lastActiveTurnIdx < 0) return;
       const el = body.querySelector('.turn-card[data-turn-idx="' + lastActiveTurnIdx + '"], .court-line[data-turn-idx="' + lastActiveTurnIdx + '"]');
       if (!el) return;
-      const scrollParent = document.getElementById('studio-active') || body;
+      const scrollParent = document.getElementById('transcript-scroll-wrap') || document.getElementById('studio-active') || body;
       const rect = el.getBoundingClientRect();
       const bRect = scrollParent.getBoundingClientRect();
-      if (forceCenter || rect.top < bRect.top + 110 || rect.bottom > bRect.bottom - 70) {
+      if (forceCenter || rect.top < bRect.top + 36 || rect.bottom > bRect.bottom - 36) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
@@ -4119,8 +4903,203 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       } else if (ev.key === '/') {
         const lf = document.getElementById('tx-local-filter');
         if (lf) { ev.preventDefault(); lf.focus(); }
+      } else if (ev.key === 't' || ev.key === 'T') {
+        ev.preventDefault();
+        toggleTheaterMode();
+      } else if (ev.key === 'f' || ev.key === 'F') {
+        ev.preventDefault();
+        toggleImmersiveMode();
       }
     });
+
+    // =========================================================================
+    // Resizable / Minimizable Side Panels, Theater Mode & Immersive Fullscreen
+    // =========================================================================
+    const LAYOUT_KEYS = {
+      leftW: 'roshi_recorder_left_w',
+      rightW: 'roshi_recorder_right_w',
+      leftCol: 'roshi_recorder_left_collapsed',
+      rightCol: 'roshi_recorder_right_collapsed'
+    };
+    let leftPaneCollapsed = (() => { try { return localStorage.getItem(LAYOUT_KEYS.leftCol) === '1'; } catch { return false; } })();
+    let rightPaneCollapsed = (() => { try { return localStorage.getItem(LAYOUT_KEYS.rightCol) === '1'; } catch { return false; } })();
+    let viewMode = 'normal'; // 'normal' | 'theater' | 'immersive'
+    let preTheaterSnapshot = null;
+
+    function syncWorkspaceLayoutUI() {
+      const grid = document.getElementById('studio-grid');
+      if (grid) {
+        grid.setAttribute('data-left-collapsed', leftPaneCollapsed ? 'true' : 'false');
+        grid.setAttribute('data-right-collapsed', rightPaneCollapsed ? 'true' : 'false');
+      }
+      if (viewMode === 'normal') {
+        document.body.removeAttribute('data-view-mode');
+      } else {
+        document.body.setAttribute('data-view-mode', viewMode);
+      }
+      const btnL = document.getElementById('btn-layout-left');
+      const btnR = document.getElementById('btn-layout-right');
+      const btnT = document.getElementById('btn-layout-theater');
+      const btnF = document.getElementById('btn-layout-fullscreen');
+      if (btnL) btnL.classList.toggle('active', !leftPaneCollapsed && viewMode === 'normal');
+      if (btnR) btnR.classList.toggle('active', !rightPaneCollapsed && viewMode === 'normal');
+      if (btnT) btnT.classList.toggle('active', viewMode === 'theater');
+      if (btnF) btnF.classList.toggle('active', viewMode === 'immersive');
+      requestAnimationFrame(() => {
+        drawWaveformTimeline();
+        renderWaveformFlagPills();
+      });
+    }
+
+    function toggleLeftPane() {
+      if (viewMode !== 'normal') {
+        exitSpecialViewMode();
+        leftPaneCollapsed = false;
+      } else {
+        leftPaneCollapsed = !leftPaneCollapsed;
+      }
+      try { localStorage.setItem(LAYOUT_KEYS.leftCol, leftPaneCollapsed ? '1' : '0'); } catch {}
+      syncWorkspaceLayoutUI();
+    }
+
+    function toggleRightPane() {
+      if (viewMode !== 'normal') {
+        exitSpecialViewMode();
+        rightPaneCollapsed = false;
+      } else {
+        rightPaneCollapsed = !rightPaneCollapsed;
+      }
+      try { localStorage.setItem(LAYOUT_KEYS.rightCol, rightPaneCollapsed ? '1' : '0'); } catch {}
+      syncWorkspaceLayoutUI();
+    }
+
+    function exitSpecialViewMode() {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      viewMode = 'normal';
+      if (preTheaterSnapshot) {
+        leftPaneCollapsed = preTheaterSnapshot.left;
+        rightPaneCollapsed = preTheaterSnapshot.right;
+        preTheaterSnapshot = null;
+      }
+      syncWorkspaceLayoutUI();
+    }
+
+    function toggleTheaterMode() {
+      if (viewMode === 'theater') {
+        exitSpecialViewMode();
+        return;
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      if (!preTheaterSnapshot) {
+        preTheaterSnapshot = { left: leftPaneCollapsed, right: rightPaneCollapsed };
+      }
+      viewMode = 'theater';
+      syncWorkspaceLayoutUI();
+    }
+
+    function toggleImmersiveMode() {
+      if (viewMode === 'immersive' || document.fullscreenElement) {
+        exitSpecialViewMode();
+        return;
+      }
+      if (!preTheaterSnapshot) {
+        preTheaterSnapshot = { left: leftPaneCollapsed, right: rightPaneCollapsed };
+      }
+      viewMode = 'immersive';
+      syncWorkspaceLayoutUI();
+      if (document.documentElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {
+          // Graceful fallback: stay in immersive full-viewport mode even if browser blocks Fullscreen API
+        });
+      }
+    }
+
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && viewMode === 'immersive') {
+        exitSpecialViewMode();
+      }
+    });
+
+    function initPaneResizers() {
+      const grid = document.getElementById('studio-grid');
+      const leftHandle = document.getElementById('resizer-left');
+      const rightHandle = document.getElementById('resizer-right');
+      if (!grid) return;
+
+      try {
+        const lw = Number(localStorage.getItem(LAYOUT_KEYS.leftW));
+        const rw = Number(localStorage.getItem(LAYOUT_KEYS.rightW));
+        if (lw >= 220 && lw <= 460) grid.style.setProperty('--left-pane-w', lw + 'px');
+        if (rw >= 210 && rw <= 440) grid.style.setProperty('--right-pane-w', rw + 'px');
+      } catch {}
+
+      function bindResizer(handle, side) {
+        if (!handle) return;
+        const cssVar = side === 'left' ? '--left-pane-w' : '--right-pane-w';
+        const storeKey = side === 'left' ? LAYOUT_KEYS.leftW : LAYOUT_KEYS.rightW;
+        const minW = side === 'left' ? 220 : 210;
+        const maxW = side === 'left' ? 460 : 440;
+        const defW = side === 'left' ? 292 : 274;
+
+        handle.addEventListener('dblclick', () => {
+          grid.style.setProperty(cssVar, defW + 'px');
+          try { localStorage.setItem(storeKey, String(defW)); } catch {}
+          drawWaveformTimeline();
+          renderWaveformFlagPills();
+        });
+
+        handle.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+          ev.preventDefault();
+          const cur = parseFloat(getComputedStyle(grid).getPropertyValue(cssVar)) || defW;
+          const step = ev.shiftKey ? 32 : 16;
+          const delta = (ev.key === 'ArrowRight' ? 1 : -1) * (side === 'left' ? 1 : -1) * step;
+          const next = Math.max(minW, Math.min(maxW, Math.round(cur + delta)));
+          grid.style.setProperty(cssVar, next + 'px');
+          try { localStorage.setItem(storeKey, String(next)); } catch {}
+          drawWaveformTimeline();
+          renderWaveformFlagPills();
+        });
+
+        handle.addEventListener('pointerdown', (ev) => {
+          ev.preventDefault();
+          const startX = ev.clientX;
+          const startW = parseFloat(getComputedStyle(grid).getPropertyValue(cssVar)) || defW;
+          handle.classList.add('dragging');
+          document.body.classList.add('is-resizing');
+          try { handle.setPointerCapture(ev.pointerId); } catch {}
+
+          const onMove = (me) => {
+            const dx = me.clientX - startX;
+            const rawW = side === 'left' ? (startW + dx) : (startW - dx);
+            const nextW = Math.max(minW, Math.min(maxW, Math.round(rawW)));
+            grid.style.setProperty(cssVar, nextW + 'px');
+            drawWaveformTimeline();
+          };
+          const onUp = () => {
+            handle.classList.remove('dragging');
+            document.body.classList.remove('is-resizing');
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            const finalW = parseFloat(getComputedStyle(grid).getPropertyValue(cssVar)) || defW;
+            try { localStorage.setItem(storeKey, String(Math.round(finalW))); } catch {}
+            drawWaveformTimeline();
+            renderWaveformFlagPills();
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+      }
+
+      bindResizer(leftHandle, 'left');
+      bindResizer(rightHandle, 'right');
+      syncWorkspaceLayoutUI();
+    }
+    initPaneResizers();
 
     audioEl.addEventListener('play', () => {
       document.getElementById('play-pause-btn').textContent = '⏸ Pause';
@@ -4315,6 +5294,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         fmtTimePrecise(selectionWindow.startSec) + ' → ' + fmtTimePrecise(selectionWindow.endSec) + ' (' + dur + 's)';
       document.getElementById('highlight-text-preview').textContent = '“' + selectedText.replace(/\s+/g, ' ') + '”';
       document.getElementById('highlight-bar').classList.add('active');
+      const pop = document.getElementById('highlight-popover');
+      if (pop) {
+        const rRect = range.getBoundingClientRect();
+        if (rRect && (rRect.width || rRect.height)) {
+          const topY = Math.max(12, rRect.top - 42);
+          const leftX = Math.max(16, Math.min(window.innerWidth - 290, rRect.left + rRect.width / 2 - 130));
+          pop.style.top = topY + 'px';
+          pop.style.left = leftX + 'px';
+          pop.classList.add('visible');
+        }
+      }
       drawWaveformTimeline();
     }
 
@@ -4331,6 +5321,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       segmentLoopStart = null;
       const bar = document.getElementById('highlight-bar');
       if (bar) bar.classList.remove('active');
+      const pop = document.getElementById('highlight-popover');
+      if (pop) pop.classList.remove('visible');
       drawWaveformTimeline();
     }
 
@@ -4930,10 +5922,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       // Top bar pill
       const topPill = document.getElementById('autosync-top-pill');
       const topLabel = document.getElementById('autosync-top-label');
-      topPill.className = 'pill ' + (running ? 'live' : 'idle');
+      topPill.className = 'pill rail-status-btn ' + (running ? 'live' : 'idle');
       topLabel.textContent = running
         ? ('Auto-Sync: LIVE (' + connected.length + ' acct)')
         : ('Auto-Sync: Idle (' + connected.length + ' acct)');
+      topPill.title = topLabel.textContent + ' (click to manage)';
 
       // Watcher panel
       const stPill = document.getElementById('watcher-status-pill');
@@ -5496,8 +6489,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       currentState = data;
       const isLan = data.mode === 'intranet';
       const pill = document.getElementById('exposure-pill');
-      pill.className = 'pill ' + (isLan ? 'intranet' : 'local');
+      pill.className = 'pill rail-status-btn ' + (isLan ? 'intranet' : 'local');
       document.getElementById('exposure-label').textContent = isLan ? 'INTRANET (LAN)' : 'LOCAL ONLY';
+      pill.title = 'Network Exposure: ' + (isLan ? 'INTRANET (LAN)' : 'LOCAL ONLY');
       document.getElementById('mode-desc').innerHTML = isLan
         ? 'Serving on your <strong>private LAN (Intranet)</strong> with Bearer authentication enforced for non-loopback clients.'
         : 'Defaulting to strict <strong>Local Only</strong> mode. Only this computer can connect.';
