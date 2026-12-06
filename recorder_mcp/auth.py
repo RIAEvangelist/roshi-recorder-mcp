@@ -15,7 +15,11 @@ import json
 import os
 import re
 import shutil
+import socket
+import subprocess
+import sys
 import time
+import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +29,8 @@ import httpx
 from .crypto import decrypt_json_file, encrypt_json_file
 
 RECORDER_ORIGIN = "https://recorder.google.com"
+CANONICAL_DASHBOARD_URL = "https://roshi.recorder.local/"
+AUTH_PREFS_FILENAME = "auth_preferences.json"
 DEFAULT_API_KEY = "AIzaSyCqafaaFzCP07GzWUSRw0oXErxSlrEX2Ro"
 DEFAULT_FIRST_PARTY_API = "https://pixelrecorder-pa.clients6.google.com"
 DEFAULT_FILE_DOWNLOAD_URL = "https://pixelrecorder-pa.googleapis.com"
@@ -111,39 +117,718 @@ def parse_cookie_header_string(cookie_header: str) -> list[dict[str, Any]]:
     return out
 
 
-def detect_system_browser_channel() -> tuple[str | None, str | None]:
-    """Detect installed Chrome or Edge so Playwright doesn't require a huge download."""
-    candidates: list[tuple[str, list[str]]] = [
-        (
-            "chrome",
-            [
-                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                str(Path.home() / r"AppData\Local\Google\Chrome\Application\chrome.exe"),
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                "/usr/bin/google-chrome",
-                "/usr/bin/google-chrome-stable",
-            ],
-        ),
-        (
-            "msedge",
-            [
-                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                "/usr/bin/microsoft-edge",
-            ],
-        ),
+def _atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def _now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _browser_specs_for_platform() -> list[dict[str, Any]]:
+    """Canonical installed-browser detection table across Windows, macOS, and Linux (Chrome-first)."""
+    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    if sys.platform == "win32":
+        return [
+            {
+                "id": "chrome",
+                "name": "Google Chrome",
+                "playwright_channel": "chrome",
+                "is_chromium": True,
+                "paths": [
+                    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                    str(Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe"),
+                ],
+                "bins": ["chrome", "google-chrome"],
+            },
+            {
+                "id": "brave",
+                "name": "Brave",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": [
+                    r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                    r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+                    str(Path(local_app) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe"),
+                ],
+                "bins": ["brave", "brave-browser"],
+            },
+            {
+                "id": "msedge",
+                "name": "Microsoft Edge",
+                "playwright_channel": "msedge",
+                "is_chromium": True,
+                "paths": [
+                    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                    str(Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe"),
+                ],
+                "bins": ["msedge", "microsoft-edge"],
+            },
+            {
+                "id": "vivaldi",
+                "name": "Vivaldi",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": [
+                    str(Path(local_app) / "Vivaldi" / "Application" / "vivaldi.exe"),
+                    r"C:\Program Files\Vivaldi\Application\vivaldi.exe",
+                ],
+                "bins": ["vivaldi"],
+            },
+            {
+                "id": "opera",
+                "name": "Opera",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": [
+                    str(Path(local_app) / "Programs" / "Opera" / "opera.exe"),
+                    str(Path(local_app) / "Programs" / "Opera GX" / "opera.exe"),
+                ],
+                "bins": ["opera"],
+            },
+            {
+                "id": "chromium",
+                "name": "Chromium",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": [
+                    str(Path(local_app) / "Chromium" / "Application" / "chrome.exe"),
+                ],
+                "bins": ["chromium", "chromium-browser"],
+            },
+            {
+                "id": "firefox",
+                "name": "Mozilla Firefox",
+                "playwright_channel": None,
+                "is_chromium": False,
+                "paths": [
+                    r"C:\Program Files\Mozilla Firefox\firefox.exe",
+                    r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+                    str(Path(local_app) / "Mozilla Firefox" / "firefox.exe"),
+                ],
+                "bins": ["firefox"],
+            },
+        ]
+    if sys.platform == "darwin":
+        return [
+            {
+                "id": "chrome",
+                "name": "Google Chrome",
+                "playwright_channel": "chrome",
+                "is_chromium": True,
+                "paths": ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+                "bins": ["google-chrome", "chrome"],
+            },
+            {
+                "id": "brave",
+                "name": "Brave",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": ["/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"],
+                "bins": ["brave-browser", "brave"],
+            },
+            {
+                "id": "msedge",
+                "name": "Microsoft Edge",
+                "playwright_channel": "msedge",
+                "is_chromium": True,
+                "paths": ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+                "bins": ["microsoft-edge", "msedge"],
+            },
+            {
+                "id": "vivaldi",
+                "name": "Vivaldi",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": ["/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"],
+                "bins": ["vivaldi"],
+            },
+            {
+                "id": "opera",
+                "name": "Opera",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": ["/Applications/Opera.app/Contents/MacOS/Opera"],
+                "bins": ["opera"],
+            },
+            {
+                "id": "chromium",
+                "name": "Chromium",
+                "playwright_channel": None,
+                "is_chromium": True,
+                "paths": ["/Applications/Chromium.app/Contents/MacOS/Chromium"],
+                "bins": ["chromium"],
+            },
+            {
+                "id": "firefox",
+                "name": "Mozilla Firefox",
+                "playwright_channel": None,
+                "is_chromium": False,
+                "paths": ["/Applications/Firefox.app/Contents/MacOS/firefox"],
+                "bins": ["firefox"],
+            },
+            {
+                "id": "safari",
+                "name": "Safari",
+                "playwright_channel": None,
+                "is_chromium": False,
+                "paths": ["/Applications/Safari.app/Contents/MacOS/Safari"],
+                "bins": [],
+            },
+        ]
+    return [
+        {
+            "id": "chrome",
+            "name": "Google Chrome",
+            "playwright_channel": "chrome",
+            "is_chromium": True,
+            "paths": ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"],
+            "bins": ["google-chrome", "google-chrome-stable", "chrome"],
+        },
+        {
+            "id": "brave",
+            "name": "Brave",
+            "playwright_channel": None,
+            "is_chromium": True,
+            "paths": ["/usr/bin/brave-browser", "/usr/bin/brave"],
+            "bins": ["brave-browser", "brave"],
+        },
+        {
+            "id": "msedge",
+            "name": "Microsoft Edge",
+            "playwright_channel": "msedge",
+            "is_chromium": True,
+            "paths": ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"],
+            "bins": ["microsoft-edge", "microsoft-edge-stable", "msedge"],
+        },
+        {
+            "id": "vivaldi",
+            "name": "Vivaldi",
+            "playwright_channel": None,
+            "is_chromium": True,
+            "paths": ["/usr/bin/vivaldi", "/usr/bin/vivaldi-stable"],
+            "bins": ["vivaldi", "vivaldi-stable"],
+        },
+        {
+            "id": "opera",
+            "name": "Opera",
+            "playwright_channel": None,
+            "is_chromium": True,
+            "paths": ["/usr/bin/opera"],
+            "bins": ["opera"],
+        },
+        {
+            "id": "chromium",
+            "name": "Chromium",
+            "playwright_channel": None,
+            "is_chromium": True,
+            "paths": ["/usr/bin/chromium", "/usr/bin/chromium-browser"],
+            "bins": ["chromium", "chromium-browser"],
+        },
+        {
+            "id": "firefox",
+            "name": "Mozilla Firefox",
+            "playwright_channel": None,
+            "is_chromium": False,
+            "paths": ["/usr/bin/firefox"],
+            "bins": ["firefox"],
+        },
     ]
-    for channel, paths in candidates:
-        for p in paths:
-            if Path(p).exists():
-                return channel, p
-    for cmd, channel in (("google-chrome", "chrome"), ("chrome", "chrome"), ("msedge", "msedge")):
-        found = shutil.which(cmd)
-        if found:
-            return channel, found
-    return None, None
+
+
+def _discover_windows_registry_browsers() -> list[dict[str, Any]]:
+    """Discover registered Windows browsers via StartMenuInternet (excluding legacy IE)."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    discovered: list[dict[str, Any]] = []
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            base = winreg.OpenKey(root, r"SOFTWARE\Clients\StartMenuInternet")
+        except OSError:
+            continue
+        with base:
+            idx = 0
+            while True:
+                try:
+                    sub_name = winreg.EnumKey(base, idx)
+                    idx += 1
+                except OSError:
+                    break
+                if sub_name.upper() == "IEXPLORE.EXE":
+                    continue
+                try:
+                    with winreg.OpenKey(base, sub_name) as sk:
+                        try:
+                            display_name = str(winreg.QueryValue(sk, None) or sub_name).strip()
+                        except OSError:
+                            display_name = sub_name
+                    with winreg.OpenKey(base, rf"{sub_name}\shell\open\command") as ck:
+                        raw_cmd = str(winreg.QueryValue(ck, None) or "").strip()
+                except OSError:
+                    continue
+                if not raw_cmd:
+                    continue
+                if raw_cmd.startswith('"') and '"' in raw_cmd[1:]:
+                    exe_path = raw_cmd[1 : raw_cmd.index('"', 1)]
+                else:
+                    exe_path = raw_cmd.split()[0]
+                if not exe_path or not Path(exe_path).is_file():
+                    continue
+                low_exe = exe_path.lower()
+                if low_exe.endswith("iexplore.exe"):
+                    continue
+                low_name = f"{display_name} {Path(exe_path).stem}".lower()
+                is_chromium = (
+                    any(
+                        tok in low_name
+                        for tok in ("chrome", "edge", "brave", "vivaldi", "opera", "chromium", "arc", "thorium")
+                    )
+                    and "firefox" not in low_name
+                )
+                if "chrome" in low_name and "chromium" not in low_name:
+                    bid, ch = "chrome", "chrome"
+                elif "edge" in low_name:
+                    bid, ch = "msedge", "msedge"
+                elif "brave" in low_name:
+                    bid, ch = "brave", None
+                elif "vivaldi" in low_name:
+                    bid, ch = "vivaldi", None
+                elif "opera" in low_name:
+                    bid, ch = "opera", None
+                elif "firefox" in low_name or "waterfox" in low_name or "librewolf" in low_name:
+                    bid, ch = slugify_account(display_name), None
+                    is_chromium = False
+                else:
+                    bid, ch = slugify_account(display_name), None
+                discovered.append(
+                    {
+                        "id": bid,
+                        "name": display_name or bid,
+                        "executable_path": str(Path(exe_path)),
+                        "playwright_channel": ch,
+                        "is_chromium": is_chromium,
+                        "supports_web_session": is_chromium,
+                        "supports_app_window": is_chromium,
+                        "source": "windows_registry",
+                    }
+                )
+    return discovered
+
+
+def _browser_user_data_dirs(browser_id: str) -> list[Path]:
+    """Return standard OS user-data directories where Chromium writes `DevToolsActivePort`."""
+    bid = (browser_id or "").strip().lower()
+    if sys.platform == "win32":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        mapping = {
+            "chrome": [local_app / "Google" / "Chrome" / "User Data"],
+            "msedge": [local_app / "Microsoft" / "Edge" / "User Data"],
+            "brave": [local_app / "BraveSoftware" / "Brave-Browser" / "User Data"],
+            "vivaldi": [local_app / "Vivaldi" / "User Data"],
+            "opera": [
+                Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+                / "Opera Software"
+                / "Opera Stable",
+            ],
+            "chromium": [local_app / "Chromium" / "User Data"],
+        }
+        return mapping.get(bid, [])
+    if sys.platform == "darwin":
+        app_sup = Path.home() / "Library" / "Application Support"
+        mapping = {
+            "chrome": [app_sup / "Google" / "Chrome"],
+            "msedge": [app_sup / "Microsoft Edge"],
+            "brave": [app_sup / "BraveSoftware" / "Brave-Browser"],
+            "vivaldi": [app_sup / "Vivaldi"],
+            "chromium": [app_sup / "Chromium"],
+        }
+        return mapping.get(bid, [])
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    mapping = {
+        "chrome": [cfg / "google-chrome"],
+        "msedge": [cfg / "microsoft-edge"],
+        "brave": [cfg / "BraveSoftware" / "Brave-Browser"],
+        "vivaldi": [cfg / "vivaldi"],
+        "chromium": [cfg / "chromium"],
+    }
+    return mapping.get(bid, [])
+
+
+def detect_live_browser_cdp(browser_id: str) -> dict[str, Any] | None:
+    """Detect an active user-consented `DevToolsActivePort` (verifies loopback TCP liveness).
+
+    SECURITY: Never expose `ws_url` or `ws_path` in public API responses, UI, or logs.
+    """
+    for udir in _browser_user_data_dirs(browser_id):
+        port_file = udir / "DevToolsActivePort"
+        if not port_file.is_file():
+            continue
+        try:
+            lines = [
+                ln.strip()
+                for ln in port_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+                if ln.strip()
+            ]
+            if len(lines) < 2:
+                continue
+            port = int(lines[0])
+            ws_path = lines[1]
+            if not (1 <= port <= 65535) or not ws_path.startswith("/"):
+                continue
+            with socket.create_connection(("127.0.0.1", port), timeout=0.35):
+                pass
+            return {
+                "browser_id": browser_id,
+                "port": port,
+                "ws_url": f"ws://127.0.0.1:{port}{ws_path}",
+                "source": "devtools_active_port",
+            }
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _has_devtools_port_file(browser_id: str) -> bool:
+    return any((udir / "DevToolsActivePort").is_file() for udir in _browser_user_data_dirs(browser_id))
+
+
+def get_remote_debugging_url(browser_id: str) -> str:
+    """Return the browser-accurate remote debugging settings URL (`edge://` for Edge, `chrome://` otherwise)."""
+    bid = (browser_id or "").strip().lower()
+    if bid == "msedge":
+        return "edge://inspect/#remote-debugging"
+    return "chrome://inspect/#remote-debugging"
+
+
+def _resolve_prefs_state_dir(state_dir: Path | str | None = None) -> Path:
+    if state_dir is not None:
+        return Path(state_dir).expanduser()
+    env_dir = (
+        os.environ.get("RECORDER_MCP_CONFIG_DIR")
+        or os.environ.get("ROSHI_RECORDER_STATE_DIR")
+        or ""
+    ).strip()
+    return Path(env_dir).expanduser() if env_dir else DEFAULT_CONFIG_DIR
+
+
+def load_auth_preferences(state_dir: Path | str | None = None) -> dict[str, Any]:
+    path = _resolve_prefs_state_dir(state_dir) / AUTH_PREFS_FILENAME
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def get_preferred_browser(state_dir: Path | str | None = None) -> str | None:
+    val = str(load_auth_preferences(state_dir).get("preferred_browser") or "").strip()
+    return val or None
+
+
+def detect_installed_browsers() -> list[dict[str, Any]]:
+    """Detect all installed system browsers (Chrome-first) with safe live_attach_ready flags."""
+    found: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    seen_exes: set[str] = set()
+
+    for spec in _browser_specs_for_platform():
+        exe_found: str | None = None
+        src = "known_path"
+        for p in spec["paths"]:
+            if Path(p).is_file():
+                exe_found = p
+                break
+        if not exe_found:
+            for b in spec["bins"]:
+                w = shutil.which(b)
+                if w:
+                    exe_found = w
+                    src = "path"
+                    break
+        if exe_found:
+            norm_exe = os.path.normcase(str(Path(exe_found)))
+            if spec["id"] in seen_ids or norm_exe in seen_exes:
+                continue
+            seen_ids.add(spec["id"])
+            seen_exes.add(norm_exe)
+            is_chromium = bool(spec["is_chromium"])
+            found.append(
+                {
+                    "id": spec["id"],
+                    "name": spec["name"],
+                    "executable_path": str(exe_found),
+                    "playwright_channel": spec["playwright_channel"],
+                    "is_chromium": is_chromium,
+                    "supports_web_session": is_chromium,
+                    "supports_app_window": is_chromium,
+                    "live_attach_ready": bool(is_chromium and detect_live_browser_cdp(spec["id"])),
+                    "remote_debugging_url": get_remote_debugging_url(spec["id"]) if is_chromium else "",
+                    "source": src,
+                }
+            )
+
+    for reg_entry in _discover_windows_registry_browsers():
+        norm_exe = os.path.normcase(str(Path(reg_entry["executable_path"])))
+        if reg_entry["id"] in seen_ids or norm_exe in seen_exes:
+            continue
+        seen_ids.add(reg_entry["id"])
+        seen_exes.add(norm_exe)
+        reg_entry["live_attach_ready"] = bool(
+            reg_entry.get("is_chromium") and detect_live_browser_cdp(str(reg_entry["id"]))
+        )
+        reg_entry["remote_debugging_url"] = (
+            get_remote_debugging_url(str(reg_entry["id"])) if reg_entry.get("is_chromium") else ""
+        )
+        found.append(reg_entry)
+
+    return found
+
+
+def _match_browser_entry(browser: str, installed: list[dict[str, Any]]) -> dict[str, Any] | None:
+    raw = browser.strip()
+    low = raw.lower()
+    aliases = {
+        "google chrome": "chrome",
+        "google-chrome": "chrome",
+        "edge": "msedge",
+        "microsoft edge": "msedge",
+        "microsoft-edge": "msedge",
+        "brave browser": "brave",
+        "brave-browser": "brave",
+        "mozilla firefox": "firefox",
+    }
+    target_id = aliases.get(low, low)
+    for b in installed:
+        if b["id"].lower() == target_id or b["name"].lower() == low:
+            return dict(b)
+    cand_path = Path(raw).expanduser()
+    if cand_path.is_file():
+        stem = cand_path.stem.lower()
+        is_chromium = any(k in stem for k in ("chrome", "edge", "msedge", "brave", "vivaldi", "opera", "chromium"))
+        ch = "chrome" if stem == "chrome" else ("msedge" if stem == "msedge" else None)
+        return {
+            "id": str(cand_path),
+            "name": cand_path.name,
+            "executable_path": str(cand_path),
+            "playwright_channel": ch,
+            "is_chromium": is_chromium,
+            "supports_web_session": is_chromium,
+            "supports_app_window": is_chromium,
+            "live_attach_ready": False,
+            "remote_debugging_url": get_remote_debugging_url(ch or "chrome") if is_chromium else "",
+            "source": "custom_path",
+        }
+    return None
+
+
+def resolve_browser_choice(
+    browser: str | None = None,
+    *,
+    state_dir: Path | str | None = None,
+    require_chromium: bool = False,
+) -> dict[str, Any]:
+    """Resolve an explicit or saved browser preference into a concrete installed browser descriptor."""
+    installed = detect_installed_browsers()
+    explicit = (browser or "").strip()
+    saved = get_preferred_browser(state_dir) if not explicit else None
+    requested = explicit or saved or ""
+
+    if requested.lower() in ("", "auto", "system"):
+        pool = [b for b in installed if b.get("is_chromium")] if require_chromium else installed
+        if pool:
+            return dict(pool[0])
+        return {
+            "id": "playwright-chromium" if require_chromium else "system",
+            "name": "Playwright Chromium" if require_chromium else "System Default Browser",
+            "executable_path": None,
+            "playwright_channel": None,
+            "is_chromium": require_chromium,
+            "supports_web_session": require_chromium,
+            "supports_app_window": False,
+            "live_attach_ready": False,
+            "remote_debugging_url": "chrome://inspect/#remote-debugging" if require_chromium else "",
+            "source": "fallback",
+        }
+
+    matched = _match_browser_entry(requested, installed)
+    if matched is None:
+        if explicit:
+            avail = ", ".join(f"{b['id']} ({b['name']})" for b in installed) or "none detected"
+            raise ValueError(
+                f"Requested browser {explicit!r} was not found on this system. Available browsers: {avail}."
+            )
+        return resolve_browser_choice(None, state_dir=state_dir, require_chromium=require_chromium)
+
+    if require_chromium and not matched.get("is_chromium"):
+        if explicit:
+            chromiums = ", ".join(b["name"] for b in installed if b.get("is_chromium")) or "Chrome/Edge/Brave"
+            raise ValueError(
+                f"{matched['name']} does not support Chromium Web Session capture. "
+                f"Pick a Chromium browser ({chromiums}) to sign into Google Recorder."
+            )
+        chromiums = [b for b in installed if b.get("is_chromium")]
+        if chromiums:
+            return dict(chromiums[0])
+    return matched
+
+
+def set_preferred_browser(
+    browser: str | None,
+    *,
+    state_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Persist the user's preferred sign-in browser in `<state_dir>/auth_preferences.json`."""
+    sdir = _resolve_prefs_state_dir(state_dir)
+    path = sdir / AUTH_PREFS_FILENAME
+    prefs = load_auth_preferences(sdir)
+    cleaned = (browser or "").strip()
+    if not cleaned or cleaned.lower() == "auto":
+        prefs.pop("preferred_browser", None)
+        resolved = resolve_browser_choice(None, state_dir=sdir, require_chromium=True)
+    else:
+        resolved = resolve_browser_choice(cleaned, state_dir=sdir, require_chromium=False)
+        prefs["preferred_browser"] = resolved["id"]
+    prefs["updated_at"] = _now_iso()
+    _atomic_write_json(path, prefs)
+    return {
+        "preferred_browser": prefs.get("preferred_browser"),
+        "effective_browser": resolved,
+        "browsers": detect_installed_browsers(),
+    }
+
+
+def open_url_in_browser(
+    url: str,
+    *,
+    browser: str | None = None,
+    state_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Open a URL in the active loaded window of the user's chosen system browser (zero custom flags)."""
+    chosen = resolve_browser_choice(browser, state_dir=state_dir, require_chromium=False)
+    exe = chosen.get("executable_path")
+    popen_kwargs: dict[str, Any] = {
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "stdin": subprocess.DEVNULL,
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    if sys.platform == "darwin" and chosen.get("id") not in ("system", "fallback"):
+        mac_app_names = {
+            "chrome": "Google Chrome",
+            "msedge": "Microsoft Edge",
+            "brave": "Brave Browser",
+            "firefox": "Firefox",
+            "safari": "Safari",
+            "vivaldi": "Vivaldi",
+            "opera": "Opera",
+            "chromium": "Chromium",
+        }
+        app_name = mac_app_names.get(str(chosen.get("id") or "").lower(), str(chosen.get("name") or ""))
+        if app_name:
+            try:
+                subprocess.Popen(["open", "-a", app_name, url], **popen_kwargs)
+                return {"opened": True, "browser": chosen}
+            except OSError:
+                pass
+
+    if exe and Path(exe).is_file():
+        try:
+            subprocess.Popen([exe, url], **popen_kwargs)
+            return {"opened": True, "browser": chosen}
+        except OSError:
+            pass
+    webbrowser.open(url)
+    return {"opened": True, "browser": chosen}
+
+
+def _wake_live_browser_for_cdp(
+    browser_id: str,
+    *,
+    wake_url: str = f"{RECORDER_ORIGIN}/",
+    state_dir: Path | str | None = None,
+    wait_seconds: float = 8.0,
+) -> dict[str, Any] | None:
+    """If remote debugging was previously enabled (`DevToolsActivePort` exists) but browser is closed, wake it cleanly."""
+    live = detect_live_browser_cdp(browser_id)
+    if live is not None:
+        return live
+    if not _has_devtools_port_file(browser_id):
+        return None
+    open_url_in_browser(wake_url, browser=browser_id, state_dir=state_dir)
+    deadline = time.time() + max(2.0, float(wait_seconds))
+    while time.time() < deadline:
+        live = detect_live_browser_cdp(browser_id)
+        if live is not None:
+            return live
+        time.sleep(0.4)
+    return None
+
+
+def open_remote_debugging_setup(
+    browser: str | None = None,
+    *,
+    state_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Open the browser's built-in remote debugging settings page (`chrome://` or `edge://`)."""
+    chosen = resolve_browser_choice(browser, state_dir=state_dir, require_chromium=True)
+    bid = str(chosen.get("id") or "chrome")
+    bname = str(chosen.get("name") or "Google Chrome")
+    inspect_url = get_remote_debugging_url(bid)
+    already_ready = bool(detect_live_browser_cdp(bid))
+    opened = False
+    if not already_ready:
+        open_res = open_url_in_browser(inspect_url, browser=bid, state_dir=state_dir)
+        opened = bool(open_res.get("opened"))
+    return {
+        "status": "already_ready" if already_ready else "opened_setup_page",
+        "live_attach_ready": already_ready,
+        "opened_in_browser": opened,
+        "browser": bid,
+        "browser_name": bname,
+        "inspect_url": inspect_url,
+        "instructions": [
+            f"1. In the {bname} tab that just opened ({inspect_url}), check 'Allow remote debugging for this browser instance'.",
+            f"2. Return to Roshi's Recorder Dashboard — it detects {bname} automatically within 2 seconds.",
+            f"3. Click 'Sign In in Live {bname}' and click 'Allow' when {bname} prompts; recorder.google.com opens in your already signed-in profile with zero password typing.",
+        ],
+    }
+
+
+def detect_system_browser_channel(
+    browser: str | None = None,
+    *,
+    state_dir: Path | str | None = None,
+) -> tuple[str | None, str | None]:
+    """Detect preferred installed Chromium browser channel/path so Playwright doesn't require a huge download."""
+    try:
+        chosen = resolve_browser_choice(browser, state_dir=state_dir, require_chromium=True)
+        return chosen.get("playwright_channel"), chosen.get("executable_path")
+    except ValueError:
+        return None, None
 
 
 @dataclass
@@ -585,6 +1270,80 @@ def fetch_client_config(
     return data
 
 
+def _sanitize_playwright_cookies(cookies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sanitize saved cookies for `context.add_cookies(...)` hydration in headless Chromium."""
+    sanitized: list[dict[str, Any]] = []
+    for c in cookies or []:
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or "").strip()
+        value = c.get("value")
+        if not name or value is None:
+            continue
+        domain = str(c.get("domain") or ".google.com").strip()
+        path = str(c.get("path") or "/").strip() or "/"
+        entry: dict[str, Any] = {
+            "name": name,
+            "value": str(value),
+            "domain": domain,
+            "path": path,
+            "secure": bool(c.get("secure", True)),
+            "httpOnly": bool(c.get("httpOnly", False)),
+        }
+        exp = c.get("expires")
+        if isinstance(exp, (int, float)) and exp > 0:
+            entry["expires"] = float(exp)
+        same_site = c.get("sameSite")
+        if same_site in ("Strict", "Lax", "None"):
+            entry["sameSite"] = same_site
+        sanitized.append(entry)
+    return sanitized
+
+
+def _poll_google_recorder_session(
+    context: Any,
+    page: Any,
+    *,
+    authuser: int,
+    headless: bool,
+    timeout_seconds: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Wait until `page` yields an authenticated Google Recorder `/clientconfig` session."""
+    captured_cookies: list[dict[str, Any]] = []
+    client_cfg: dict[str, Any] | None = None
+    start_ts = time.time()
+    deadline = start_ts + max(10, int(timeout_seconds))
+    cookie_origins = [
+        "https://recorder.google.com",
+        "https://pixelrecorder-pa.clients6.google.com",
+        "https://google.com",
+        "https://accounts.google.com",
+    ]
+    while time.time() < deadline:
+        cookies = context.cookies(cookie_origins)
+        cmap = {c["name"]: c["value"] for c in cookies if c.get("name")}
+        if any(k in cmap for k in SAPISID_COOKIE_NAMES):
+            try:
+                cfg = fetch_client_config(cookies, authuser=authuser, timeout=15.0)
+                if cfg.get("email"):
+                    try:
+                        page.wait_for_timeout(1200)
+                    except Exception:
+                        pass
+                    captured_cookies = context.cookies(cookie_origins)
+                    client_cfg = cfg
+                    break
+            except Exception:
+                pass
+        if headless:
+            page.wait_for_timeout(1500)
+            if time.time() + 15 < deadline:
+                deadline = min(deadline, time.time() + 12)
+        else:
+            page.wait_for_timeout(1500)
+    return captured_cookies, client_cfg
+
+
 def browser_login_and_capture(
     store: AccountStore,
     *,
@@ -592,8 +1351,21 @@ def browser_login_and_capture(
     authuser: int = 0,
     headless: bool = False,
     timeout_seconds: int = 180,
+    make_default: bool = False,
+    browser: str | None = None,
+    use_live_browser: bool | None = None,
 ) -> dict[str, Any]:
-    """Launch persistent Chrome/Edge via Playwright to sign in (or silently refresh cookies)."""
+    """Connect Google Recorder via live signed-in browser profile (CDP) or zero-flag isolated profile.
+
+    When `headless=False` and `use_live_browser` is True or None (auto), checks the user's chosen
+    system browser for an active user-consented `DevToolsActivePort` (waking a closed browser
+    directly to `recorder.google.com` if `DevToolsActivePort` already exists). When ready, opens
+    a single tab in the user's loaded profile (zero password re-typing!), captures encrypted
+    cookies, closes only that temporary tab, and detaches cleanly without closing the browser.
+
+    Falls back cleanly to a zero-flag dedicated per-account Chromium profile when live attach is
+    not enabled or `use_live_browser=False`, and hydrates saved cookies in headless refreshes.
+    """
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -602,10 +1374,33 @@ def browser_login_and_capture(
             "`pip install playwright` (uses your installed Chrome/Edge automatically)."
         ) from exc
 
-    channel, browser_path = detect_system_browser_channel()
-    slug = slugify_account(alias or f"account_{authuser}")
+    existing_profile: AccountProfile | None = None
+    if alias:
+        try:
+            existing_profile = store.get_account(alias)
+        except LookupError:
+            existing_profile = None
+
+    saved_acct_browser = (
+        str(existing_profile.extra.get("browser") or "").strip()
+        if (existing_profile and isinstance(existing_profile.extra, dict))
+        else ""
+    )
+    chosen_browser = resolve_browser_choice(
+        browser or saved_acct_browser or None,
+        state_dir=store.config_dir,
+        require_chromium=True,
+    )
+    channel = chosen_browser.get("playwright_channel")
+    browser_path = chosen_browser.get("executable_path")
+
+    slug = existing_profile.alias if existing_profile else slugify_account(alias or f"account_{authuser}")
     acct_dir = store.accounts_dir / slug
-    profile_dir = acct_dir / "browser_profile"
+    profile_dir = (
+        Path(existing_profile.profile_dir)
+        if (existing_profile and existing_profile.profile_dir)
+        else (acct_dir / "browser_profile")
+    )
     profile_dir.mkdir(parents=True, exist_ok=True)
     lock_file = acct_dir / ".refresh.lock"
     # Cross-process per-account lock so heartbeat & agent refresh never collide on the same profile
@@ -623,51 +1418,132 @@ def browser_login_and_capture(
     except OSError:
         pass
 
-    target_url = f"{RECORDER_ORIGIN}/?authuser={authuser}" if authuser else f"{RECORDER_ORIGIN}/"
+    target_url = f"{RECORDER_ORIGIN}/?authuser={int(authuser)}" if int(authuser) else f"{RECORDER_ORIGIN}/"
     captured_cookies: list[dict[str, Any]] = []
     client_cfg: dict[str, Any] | None = None
+    auth_source = "isolated_profile"
+
+    live_cdp = None
+    if not headless and use_live_browser is not False:
+        bid_str = str(chosen_browser.get("id") or "")
+        live_cdp = detect_live_browser_cdp(bid_str)
+        if live_cdp is None:
+            live_cdp = _wake_live_browser_for_cdp(bid_str, wake_url=target_url, state_dir=store.config_dir)
+        if use_live_browser is True and live_cdp is None:
+            try:
+                lock_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            setup_guide = open_remote_debugging_setup(bid_str, state_dir=store.config_dir)
+            return {
+                "status": "needs_remote_debugging_toggle",
+                "browser": setup_guide["browser"],
+                "browser_name": setup_guide["browser_name"],
+                "inspect_url": setup_guide["inspect_url"],
+                "opened_in_browser": setup_guide["opened_in_browser"],
+                "instructions": setup_guide["instructions"],
+                "message": (
+                    f"Opened {setup_guide['inspect_url']} in {setup_guide['browser_name']}. "
+                    "Check 'Allow remote debugging for this browser instance', then retry sign-in "
+                    "to connect directly inside your signed-in browser profile with zero password typing."
+                ),
+            }
 
     try:
         with sync_playwright() as p:
-            launch_kwargs: dict[str, Any] = {
-                "user_data_dir": str(profile_dir),
-                "headless": headless,
-                "args": ["--disable-blink-features=AutomationControlled"],
-            }
-            if channel:
-                launch_kwargs["channel"] = channel
-            try:
-                context = p.chromium.launch_persistent_context(**launch_kwargs)
-            except Exception:
-                launch_kwargs.pop("channel", None)
-                context = p.chromium.launch_persistent_context(**launch_kwargs)
-
-            try:
-                page = context.pages[0] if context.pages else context.new_page()
-                page.goto(target_url, wait_until="domcontentloaded", timeout=30_000)
-
-                deadline = time.time() + max(10, int(timeout_seconds))
-                while time.time() < deadline:
-                    cookies = context.cookies(["https://recorder.google.com", "https://google.com"])
-                    cmap = {c["name"]: c["value"] for c in cookies if c.get("name")}
-                    if any(k in cmap for k in SAPISID_COOKIE_NAMES):
+            if live_cdp is not None:
+                cdp_browser = p.chromium.connect_over_cdp(
+                    str(live_cdp["ws_url"]),
+                    timeout=60_000,
+                )
+                page = None
+                opened_temp_tab = False
+                context = None
+                try:
+                    context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
+                    existing_pages = list(getattr(context, "pages", []) or [])
+                    reusable = next(
+                        (
+                            pg
+                            for pg in existing_pages
+                            if str(getattr(pg, "url", "") or "").startswith(target_url)
+                        ),
+                        None,
+                    )
+                    if reusable is not None:
+                        page = reusable
+                    else:
+                        page = context.new_page()
+                        opened_temp_tab = True
+                    try:
+                        page.bring_to_front()
+                    except Exception:
+                        pass
+                    if opened_temp_tab or not str(getattr(page, "url", "") or "").startswith(target_url):
+                        page.goto(target_url, wait_until="domcontentloaded", timeout=35_000)
+                    captured_cookies, client_cfg = _poll_google_recorder_session(
+                        context,
+                        page,
+                        authuser=int(authuser),
+                        headless=False,
+                        timeout_seconds=timeout_seconds,
+                    )
+                    auth_source = "live_browser_cdp"
+                finally:
+                    if page is not None and opened_temp_tab:
                         try:
-                            cfg = fetch_client_config(cookies, authuser=authuser, timeout=15.0)
-                            if cfg.get("email"):
-                                captured_cookies = cookies
-                                client_cfg = cfg
-                                break
+                            other_pages = [
+                                pg
+                                for pg in (getattr(context, "pages", []) or [])
+                                if pg is not page and str(getattr(pg, "url", "") or "") != "about:blank"
+                            ]
+                            if other_pages or not getattr(context, "pages", None):
+                                page.close()
+                            else:
+                                page.goto(CANONICAL_DASHBOARD_URL, wait_until="domcontentloaded", timeout=10_000)
                         except Exception:
                             pass
-                    if headless:
-                        # Give the SPA a brief chance to complete silent Google redirects
-                        page.wait_for_timeout(1500)
-                        if time.time() + 15 < deadline:
-                            deadline = min(deadline, time.time() + 12)
-                    else:
-                        page.wait_for_timeout(1500)
-            finally:
-                context.close()
+                    try:
+                        cdp_browser.close()
+                    except Exception:
+                        pass
+            else:
+                launch_kwargs: dict[str, Any] = {
+                    "user_data_dir": str(profile_dir),
+                    "headless": bool(headless),
+                    "ignore_default_args": ["--enable-automation", "--no-sandbox"],
+                }
+                if channel:
+                    launch_kwargs["channel"] = channel
+                elif browser_path and Path(browser_path).is_file():
+                    launch_kwargs["executable_path"] = browser_path
+                try:
+                    context = p.chromium.launch_persistent_context(**launch_kwargs)
+                except Exception:
+                    launch_kwargs.pop("channel", None)
+                    launch_kwargs.pop("executable_path", None)
+                    context = p.chromium.launch_persistent_context(**launch_kwargs)
+
+                try:
+                    # Hydrate saved encrypted cookies for headless refresh (including live-CDP-captured accounts)
+                    if headless and existing_profile is not None:
+                        saved_cookies = _sanitize_playwright_cookies(store.load_cookies_list(existing_profile))
+                        if saved_cookies:
+                            try:
+                                context.add_cookies(saved_cookies)
+                            except Exception:
+                                pass
+                    page = context.pages[0] if context.pages else context.new_page()
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=35_000)
+                    captured_cookies, client_cfg = _poll_google_recorder_session(
+                        context,
+                        page,
+                        authuser=int(authuser),
+                        headless=bool(headless),
+                        timeout_seconds=timeout_seconds,
+                    )
+                finally:
+                    context.close()
     finally:
         try:
             lock_file.unlink(missing_ok=True)
@@ -681,8 +1557,11 @@ def browser_login_and_capture(
             f"{timeout_seconds}s. Run `connect_account(alias={slug!r}, headless=False)` to sign in."
         )
 
-    final_alias = alias or slugify_account(client_cfg["email"])
-    now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    final_alias = existing_profile.alias if existing_profile else (alias or slugify_account(client_cfg["email"]))
+    now_iso = _now_iso()
+    merged_extra = dict(existing_profile.extra) if (existing_profile and isinstance(existing_profile.extra, dict)) else {}
+    merged_extra["browser"] = chosen_browser["id"]
+    merged_extra["auth_source"] = auth_source
     profile = AccountProfile(
         alias=final_alias,
         email=str(client_cfg.get("email", "")),
@@ -693,13 +1572,22 @@ def browser_login_and_capture(
         profile_dir=str(profile_dir),
         cookies_file=str(store.accounts_dir / slugify_account(final_alias) / "cookies.enc"),
         last_verified_at=now_iso,
+        last_sync_at=existing_profile.last_sync_at if existing_profile else "",
+        labels=list(existing_profile.labels) if existing_profile else [],
+        extra=merged_extra,
     )
-    profile = store.upsert_account(profile, make_default=False)
+    profile = store.upsert_account(
+        profile,
+        make_default=bool(make_default or (existing_profile.is_default if existing_profile else False)),
+    )
     store.save_cookies(profile, captured_cookies)
 
     return {
-        "status": "connected",
-        "browser_channel": channel or "playwright-chromium",
+        "status": "refreshed" if headless else "connected",
+        "auth_source": auth_source,
+        "browser": chosen_browser["id"],
+        "browser_name": chosen_browser["name"],
+        "browser_channel": channel or chosen_browser["id"] or "playwright-chromium",
         "browser_path": browser_path or "",
         "account": profile.safe_dict(),
     }

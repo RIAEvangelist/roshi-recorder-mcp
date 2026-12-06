@@ -1025,6 +1025,31 @@ class HostingManager:
             "dashboard_url": CANONICAL_URL,
         }
 
+    def auth_browsers_payload(self) -> dict[str, Any]:
+        from . import auth as auth_mod
+
+        browsers = auth_mod.detect_installed_browsers()
+        preferred = auth_mod.get_preferred_browser(self.state_dir)
+        effective = auth_mod.resolve_browser_choice(None, state_dir=self.state_dir, require_chromium=True)
+        return {
+            "status": "ok",
+            "browsers": browsers,
+            "preferred_browser": preferred,
+            "effective_browser": effective,
+        }
+
+    def save_preferred_browser(self, browser: str | None) -> dict[str, Any]:
+        from . import auth as auth_mod
+
+        res = auth_mod.set_preferred_browser(browser, state_dir=self.state_dir)
+        return {"status": "ok", **res}
+
+    def open_remote_debugging(self, browser: str | None = None) -> dict[str, Any]:
+        from . import auth as auth_mod
+
+        res = auth_mod.open_remote_debugging_setup(browser, state_dir=self.state_dir)
+        return {"status": "ok", **res}
+
     def _prune_connect_jobs_locked(self, max_entries: int = 25) -> None:
         if len(self._connect_jobs) <= max_entries:
             return
@@ -1044,6 +1069,8 @@ class HostingManager:
         authuser: int,
         label: str = "",
         make_default: bool = False,
+        browser: str | None = None,
+        use_live_browser: bool | None = None,
     ) -> dict[str, Any]:
         with self._connect_jobs_lock:
             for existing in self._connect_jobs.values():
@@ -1058,7 +1085,7 @@ class HostingManager:
                 "alias": display_alias,
                 "status": "running",
                 "message": (
-                    f"Waiting for interactive Google Recorder sign-in ({display_alias})…"
+                    f"Waiting for Google Recorder sign-in ({display_alias}) — click Allow if Chrome prompts…"
                     if kind == "connect"
                     else f"Silently refreshing Google Recorder session ({display_alias})…"
                 ),
@@ -1075,12 +1102,26 @@ class HostingManager:
 
             try:
                 store = self._account_store()
-                res = auth_mod.browser_login_and_capture(
-                    store,
-                    alias=alias_arg,
-                    authuser=authuser,
-                    headless=(kind == "refresh"),
-                )
+                call_kwargs: dict[str, Any] = {
+                    "alias": alias_arg,
+                    "authuser": authuser,
+                    "headless": (kind == "refresh"),
+                }
+                if browser:
+                    call_kwargs["browser"] = browser
+                if use_live_browser is not None:
+                    call_kwargs["use_live_browser"] = use_live_browser
+                res = auth_mod.browser_login_and_capture(store, **call_kwargs)
+                if isinstance(res, dict) and res.get("status") == "needs_remote_debugging_toggle":
+                    with self._connect_jobs_lock:
+                        entry = self._connect_jobs.get(job_id)
+                        if entry is not None:
+                            entry["status"] = "needs_remote_debugging_toggle"
+                            entry["finished_at"] = _utc_now_iso()
+                            entry["message"] = str(res.get("message") or "Enable remote debugging in your browser first.")
+                            entry["inspect_url"] = str(res.get("inspect_url") or "")
+                            entry["browser_name"] = str(res.get("browser_name") or "")
+                    return
                 raw_acct = res.get("account") if isinstance(res, dict) else None
                 final_alias = (
                     (str(raw_acct.get("alias")).strip() if isinstance(raw_acct, dict) and raw_acct.get("alias") else "")
@@ -1116,10 +1157,12 @@ class HostingManager:
                         entry["status"] = "completed"
                         entry["alias"] = resolved_alias
                         entry["account"] = safe_acct
+                        entry["auth_source"] = str(res.get("auth_source") or "") if isinstance(res, dict) else ""
                         entry["finished_at"] = _utc_now_iso()
                         email_str = f" ({safe_acct['email']})" if safe_acct and safe_acct.get("email") else ""
+                        src_note = " via Live Browser Profile" if entry["auth_source"] == "live_browser_cdp" else ""
                         entry["message"] = (
-                            f"Connected Google Recorder account {resolved_alias}{email_str}."
+                            f"Connected Google Recorder account {resolved_alias}{email_str}{src_note}."
                             if kind == "connect"
                             else f"Silently refreshed session for {resolved_alias}{email_str}."
                         )
@@ -1153,6 +1196,8 @@ class HostingManager:
         label: str = "",
         make_default: bool = False,
         authuser: int = 0,
+        browser: str | None = None,
+        use_live_browser: bool | None = None,
     ) -> dict[str, Any]:
         from .auth import slugify_account
 
@@ -1166,6 +1211,7 @@ class HostingManager:
         raw_alias = str(alias or "").strip()
         alias_arg = slugify_account(raw_alias) if raw_alias else None
         display_alias = alias_arg or f"account_{authuser_int}"
+        browser_clean = str(browser or "").strip() or None
         return self._launch_account_job(
             kind="connect",
             alias_arg=alias_arg,
@@ -1173,6 +1219,8 @@ class HostingManager:
             authuser=authuser_int,
             label=str(label or "").strip(),
             make_default=bool(make_default),
+            browser=browser_clean,
+            use_live_browser=use_live_browser,
         )
 
     def start_refresh_account_job(self, *, account: str = "") -> dict[str, Any]:
@@ -1306,6 +1354,15 @@ class HostingManager:
                 return
 
             def _send_bytes(self, status: int, content_type: str, body: bytes, extra_headers: dict[str, str] | None = None) -> None:
+                # Drain any unread small POST body before closing so Windows Winsock never sends TCP RST (WinError 10053)
+                if getattr(self, "command", "") == "POST" and not getattr(self, "_body_consumed", False):
+                    try:
+                        clen = int(self.headers.get("Content-Length") or 0)
+                        if 0 < clen <= 262_144:
+                            self.rfile.read(clen)
+                        self._body_consumed = True
+                    except Exception:
+                        pass
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
@@ -1324,6 +1381,7 @@ class HostingManager:
 
             def _read_json(self) -> dict[str, Any]:
                 length = int(self.headers.get("Content-Length") or 0)
+                self._body_consumed = True
                 if length <= 0:
                     return {}
                 if length > 262_144:
@@ -1461,7 +1519,7 @@ class HostingManager:
                     self._send_json(mgr.health_payload(), status=200)
                     return
 
-                if path in ("/", "/index.html"):
+                if path in ("/", "/index.html", "/setup"):
                     cfg = mgr.load_config()
                     loopback = is_loopback_request(self.client_address[0], self.headers)
                     if not loopback and cfg["mode"] != "intranet":
@@ -1552,6 +1610,13 @@ class HostingManager:
                     if not allowed:
                         return
                     self._send_json(mgr.accounts_payload(), status=200)
+                    return
+
+                if path == "/api/v1/auth/browsers":
+                    allowed, _ = self._check_access()
+                    if not allowed:
+                        return
+                    self._send_json(mgr.auth_browsers_payload(), status=200)
                     return
 
                 if path == "/api/v1/watcher":
@@ -1722,6 +1787,30 @@ class HostingManager:
                     self._send_json(res, status=200)
                     return
 
+                if path in ("/api/v1/auth/browser", "/api/v1/auth/open-remote-debugging"):
+                    if not is_loopback_request(self.client_address[0], self.headers):
+                        self._send_json(
+                            {"status": "error", "error": f"{path} is strictly restricted to loopback requests."},
+                            status=403,
+                        )
+                        return
+                    try:
+                        body = self._read_json()
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": f"Invalid JSON payload: {exc}"}, status=400)
+                        return
+                    try:
+                        if path == "/api/v1/auth/browser":
+                            res = mgr.save_preferred_browser(str(body.get("browser") or ""))
+                        else:
+                            res = mgr.open_remote_debugging(str(body.get("browser") or "").strip() or None)
+                        self._send_json(res, status=200)
+                    except ValueError as exc:
+                        self._send_json({"status": "error", "error": str(exc)}, status=400)
+                    except Exception as exc:
+                        self._send_json({"status": "error", "error": _sanitize_error_text(str(exc))}, status=500)
+                    return
+
                 if path in ("/api/v1/accounts/connect", "/api/v1/accounts/refresh", "/api/v1/accounts/action"):
                     if not is_loopback_request(self.client_address[0], self.headers):
                         self._send_json(
@@ -1737,11 +1826,16 @@ class HostingManager:
 
                     if path == "/api/v1/accounts/connect":
                         try:
+                            ulb = body.get("use_live_browser", None)
+                            if ulb is not None:
+                                ulb = bool(ulb)
                             res = mgr.start_connect_account_job(
                                 alias=str(body.get("alias") or ""),
                                 label=str(body.get("label") or ""),
                                 make_default=bool(body.get("make_default", False)),
                                 authuser=body.get("authuser", 0),
+                                browser=str(body.get("browser") or "").strip() or None,
+                                use_live_browser=ulb,
                             )
                             self._send_json(res, status=200)
                         except ValueError as exc:

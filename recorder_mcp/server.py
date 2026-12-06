@@ -263,9 +263,10 @@ def manage_accounts(
 @mcp.tool(
     title="Connect Google Recorder Account",
     description=(
-        "Connect a Google Recorder account by launching a persistent local Chrome/Edge profile to sign into "
-        "recorder.google.com once (enables silent headless cookie refreshes afterward), OR by importing "
-        "session cookies directly. Supports multiple accounts via distinct aliases and `?authuser=` indices."
+        "Connect a Google Recorder account using your live already-signed-in Chrome/Edge browser profile "
+        "(zero password re-typing via user-consented DevToolsActivePort CDP), a clean zero-flag dedicated "
+        "local browser profile, OR by importing session cookies directly. Supports multiple accounts via "
+        "distinct aliases and `?authuser=` indices."
     ),
     annotations=ToolAnnotations(
         title="Connect Google Recorder Account",
@@ -280,6 +281,8 @@ def connect_account(
     authuser: int = 0,
     headless: bool = False,
     timeout_seconds: int = 180,
+    browser: str | None = None,
+    use_live_browser: bool | None = None,
     cookie_header_or_json: str | None = None,
 ) -> dict[str, Any]:
     """Sign into Google Recorder and save an account profile (never returns raw cookie values)."""
@@ -297,6 +300,8 @@ def connect_account(
         authuser=authuser,
         headless=headless,
         timeout_seconds=timeout_seconds,
+        browser=browser,
+        use_live_browser=use_live_browser,
     )
 
 

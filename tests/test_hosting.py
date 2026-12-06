@@ -908,3 +908,190 @@ def test_vault_studio_range_audio_transcript_sync_and_watcher_api(tmp_path: Path
             assert code == 403
         finally:
             mgr.stop_server()
+
+
+def test_live_browser_cdp_detection_auth_apis_and_zero_flag_playwright(tmp_path: Path) -> None:
+    import socket
+
+    # 1. detect_live_browser_cdp ignores stale DevToolsActivePort and detects real listening port
+    stale_dir = tmp_path / "stale_profile"
+    stale_dir.mkdir()
+    (stale_dir / "DevToolsActivePort").write_text("59999\n/devtools/browser/stale-id\n", encoding="utf-8")
+    with patch.object(auth, "_browser_user_data_dirs", return_value=[stale_dir]):
+        assert auth.detect_live_browser_cdp("chrome") is None
+
+    live_dir = tmp_path / "live_profile"
+    live_dir.mkdir()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    listen_port = sock.getsockname()[1]
+    try:
+        (live_dir / "DevToolsActivePort").write_text(
+            f"{listen_port}\n/devtools/browser/live-secret-guid\n",
+            encoding="utf-8",
+        )
+        with patch.object(auth, "_browser_user_data_dirs", return_value=[live_dir]):
+            found = auth.detect_live_browser_cdp("chrome")
+            assert found is not None
+            assert found["port"] == listen_port
+            assert found["ws_url"] == f"ws://127.0.0.1:{listen_port}/devtools/browser/live-secret-guid"
+    finally:
+        sock.close()
+
+    # 2. Browser-accurate remote debugging URLs
+    assert auth.get_remote_debugging_url("chrome") == "chrome://inspect/#remote-debugging"
+    assert auth.get_remote_debugging_url("brave") == "chrome://inspect/#remote-debugging"
+    assert auth.get_remote_debugging_url("msedge") == "edge://inspect/#remote-debugging"
+
+    # 3. HTTP /api/v1/auth/browsers, /api/v1/auth/browser, /api/v1/auth/open-remote-debugging, /setup
+    fake_browsers = [
+        {
+            "id": "chrome",
+            "name": "Google Chrome",
+            "executable_path": r"C:\Chrome\chrome.exe",
+            "playwright_channel": "chrome",
+            "is_chromium": True,
+            "supports_web_session": True,
+            "supports_app_window": True,
+            "live_attach_ready": True,
+            "remote_debugging_url": "chrome://inspect/#remote-debugging",
+            "source": "known_path",
+        },
+        {
+            "id": "msedge",
+            "name": "Microsoft Edge",
+            "executable_path": r"C:\Edge\msedge.exe",
+            "playwright_channel": "msedge",
+            "is_chromium": True,
+            "supports_web_session": True,
+            "supports_app_window": True,
+            "live_attach_ready": False,
+            "remote_debugging_url": "edge://inspect/#remote-debugging",
+            "source": "known_path",
+        },
+    ]
+
+    mgr = hosting.HostingManager(state_dir=tmp_path, status_provider=_fake_summary)
+    with (
+        patch.object(hosting, "register_async"),
+        patch.object(auth, "detect_installed_browsers", return_value=fake_browsers),
+        patch.object(auth, "detect_live_browser_cdp", side_effect=lambda bid: {"port": 9222, "ws_url": "ws://127.0.0.1:9222/secret"} if bid == "chrome" else None),
+        patch.object(auth, "open_url_in_browser", return_value={"opened": True}) as mock_open_url,
+    ):
+        mgr.start_server(port=0, background=True, sync_sm=False)
+        try:
+            port = mgr.bound_port
+            assert port and port > 0
+
+            # /setup serves the Studio + Browser Picker HTML
+            code, body, _ = _http_call(port, "/setup")
+            assert code == 200
+            html_str = body.decode("utf-8")
+            assert "1. Choose Sign-In Browser" in html_str
+            assert "chrome://inspect/#remote-debugging" in html_str
+
+            # GET /api/v1/auth/browsers exposes live_attach_ready + browser-accurate URLs and NEVER ws_url
+            code, body, _ = _http_call(port, "/api/v1/auth/browsers")
+            assert code == 200
+            raw = body.decode("utf-8")
+            assert "ws_url" not in raw
+            assert "ws://127.0.0.1" not in raw
+            bdata = json.loads(raw)
+            by_id = {b["id"]: b for b in bdata["browsers"]}
+            assert by_id["chrome"]["live_attach_ready"] is True
+            assert by_id["chrome"]["remote_debugging_url"] == "chrome://inspect/#remote-debugging"
+            assert by_id["msedge"]["live_attach_ready"] is False
+            assert by_id["msedge"]["remote_debugging_url"] == "edge://inspect/#remote-debugging"
+
+            # POST /api/v1/auth/browser persists preference
+            code, body, _ = _http_call(port, "/api/v1/auth/browser", method="POST", payload={"browser": "msedge"})
+            assert code == 200
+            assert json.loads(body)["preferred_browser"] == "msedge"
+            assert auth.get_preferred_browser(tmp_path) == "msedge"
+
+            # POST /api/v1/auth/open-remote-debugging launches edge:// for msedge
+            code, body, _ = _http_call(
+                port, "/api/v1/auth/open-remote-debugging", method="POST", payload={"browser": "msedge"}
+            )
+            assert code == 200
+            rdata = json.loads(body)
+            assert rdata["inspect_url"] == "edge://inspect/#remote-debugging"
+            assert rdata["opened_in_browser"] is True
+            mock_open_url.assert_called()
+
+            # Non-loopback requests to /api/v1/auth/browser & /api/v1/auth/open-remote-debugging blocked with 403
+            mgr.enable_intranet(require_auth=True)
+            tok = mgr.load_config()["bearer_token"]
+            lan_headers = {"X-Forwarded-For": "192.168.1.99", "Authorization": f"Bearer {tok}"}
+            for ep in ("/api/v1/auth/browser", "/api/v1/auth/open-remote-debugging"):
+                code, _, _ = _http_call(port, ep, method="POST", payload={"browser": "chrome"}, headers=lan_headers)
+                assert code == 403
+        finally:
+            mgr.stop_server()
+
+    # 4. Verify live CDP attach uses direct ws:// (timeout=60_000), closes only temp tab, detaches cleanly,
+    #    and zero-flag dedicated fallback omits --disable-blink-features=AutomationControlled & hydrates cookies
+    store = auth.AccountStore(config_dir=tmp_path / "cdp_store")
+    mock_page = MagicMock()
+    mock_page.url = "https://recorder.google.com/"
+    other_page = MagicMock()
+    other_page.url = "https://mail.google.com/"
+    mock_ctx = MagicMock()
+    mock_ctx.pages = [other_page]
+    mock_ctx.new_page.return_value = mock_page
+    mock_ctx.cookies.return_value = [
+        {"name": "SAPISID", "value": "live_cdp_secret", "domain": ".google.com", "path": "/", "secure": True}
+    ]
+    mock_cdp_browser = MagicMock()
+    mock_cdp_browser.contexts = [mock_ctx]
+
+    mock_pw = MagicMock()
+    mock_pw.chromium.connect_over_cdp.return_value = mock_cdp_browser
+    mock_pw_cm = MagicMock()
+    mock_pw_cm.__enter__.return_value = mock_pw
+    mock_pw_cm.__exit__.return_value = False
+
+    with (
+        patch.object(auth, "detect_installed_browsers", return_value=fake_browsers),
+        patch.object(
+            auth,
+            "detect_live_browser_cdp",
+            return_value={"browser_id": "chrome", "port": 9222, "ws_url": "ws://127.0.0.1:9222/devtools/browser/test"},
+        ),
+        patch("playwright.sync_api.sync_playwright", return_value=mock_pw_cm),
+        patch.object(auth, "fetch_client_config", return_value={"email": "roshi@example.com"}),
+    ):
+        res = auth.browser_login_and_capture(store, alias="live_test", browser="chrome", use_live_browser=True)
+        assert res["status"] == "connected"
+        assert res["auth_source"] == "live_browser_cdp"
+        mock_pw.chromium.connect_over_cdp.assert_called_once_with(
+            "ws://127.0.0.1:9222/devtools/browser/test", timeout=60_000
+        )
+        mock_page.close.assert_called_once()
+        mock_cdp_browser.close.assert_called_once()
+
+    # Dedicated headless refresh uses ignore_default_args without AutomationControlled AND hydrates cookies
+    captured_launch_kwargs: dict = {}
+    mock_iso_ctx = MagicMock()
+    mock_iso_page = MagicMock()
+    mock_iso_ctx.pages = [mock_iso_page]
+    mock_iso_ctx.cookies.return_value = [
+        {"name": "SAPISID", "value": "refreshed_secret", "domain": ".google.com", "path": "/", "secure": True}
+    ]
+
+    def _fake_launch(**kw):
+        captured_launch_kwargs.update(kw)
+        return mock_iso_ctx
+
+    mock_pw.chromium.launch_persistent_context.side_effect = _fake_launch
+    with (
+        patch.object(auth, "detect_installed_browsers", return_value=fake_browsers),
+        patch("playwright.sync_api.sync_playwright", return_value=mock_pw_cm),
+        patch.object(auth, "fetch_client_config", return_value={"email": "roshi@example.com"}),
+    ):
+        res_ref = auth.browser_login_and_capture(store, alias="live_test", headless=True)
+        assert res_ref["status"] == "refreshed"
+        assert captured_launch_kwargs.get("ignore_default_args") == ["--enable-automation", "--no-sandbox"]
+        assert "args" not in captured_launch_kwargs
+        mock_iso_ctx.add_cookies.assert_called_once()
