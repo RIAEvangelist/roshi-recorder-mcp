@@ -1445,6 +1445,7 @@ def test_speaker_reanalyze_and_full_audio_reanalyze_reset(tmp_path: Path) -> Non
     mgr = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
     with (
         patch.object(hosting, "register_async"),
+        patch("recorder_mcp.intelligence._discover_running_local_llm", return_value=None),
         patch("recorder_mcp.sync.detect_transcription_mcp", return_value={"installed": True, "command": ["fake"]}),
         patch("recorder_mcp.sync.transcribe_vault_recording", side_effect=_fake_transcribe),
     ):

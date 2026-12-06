@@ -742,8 +742,10 @@ SPEAKER_INFERENCE_SYSTEM_PROMPT = (
     "You are an objective forensic & conversational speaker-identification analyst inside Roshi's Recorder MCP. "
     "Always do your best to infer the name, title/role, or both for every speaker cluster based on full context: "
     "spoken self-introductions (including single-word intros like 'Hi, I'm Brandon' or 'Thank you for calling X, this is Sarah'), "
-    "greetings and direct-address reply pairing across nearby turns ('Hey Isaac, how are you?' -> replying cluster), "
+    "greetings and direct-address reply pairing across nearby turns, "
     "legal/courtroom/police/medical/counseling/family/customer-service role cues, recording title/account metadata, and confirmed speakers. "
+    "CRITICAL DIRECTIONALITY RULE: When cluster X greets or addresses someone by name (e.g. X says 'Hey Isaac, how are you?'), "
+    "that name ('Isaac') belongs to the OTHER cluster replying to X — NEVER to cluster X itself! "
     "Never leave a speaker as generic 'Speaker' / 'Speaker 1' when context supports an honest inferred name, title/role, or both. "
     "Never fabricate a proper name not grounded in speech, direct address, or metadata/roster; when only a role/title is supported, use that title/role."
 )
@@ -756,7 +758,14 @@ _GENERIC_SPEAKER_RE = re.compile(
 
 def _is_generic_speaker(label: str | None) -> bool:
     s = str(label or "").strip()
-    return (not s) or bool(_GENERIC_SPEAKER_RE.match(s))
+    if not s:
+        return True
+    if _GENERIC_SPEAKER_RE.match(s):
+        return True
+    # Also treat stray single-word English contractions (e.g. "I'll") as invalid generic labels
+    if re.fullmatch(r"[A-Za-z]+'(?:ll|re|ve|m|d|s|t)", s, re.IGNORECASE):
+        return True
+    return False
 
 
 _SELF_INTRO_RE = re.compile(
@@ -821,46 +830,75 @@ def extract_confirmed_speaker_roster(turns: list[dict[str, Any]], speakers: dict
 
 def _infer_clusters_via_local_llm(
     turns: list[dict[str, Any]],
-    unresolved_cks: list[str],
+    target_cks: list[str],
     *,
     cluster_key_fn: Any,
     known_map: dict[str, str],
     title: str = "",
-) -> dict[str, dict[str, str]]:
-    """Ask any running local LLM (via Roshi Environment/Model Manager) to infer speaker names/titles."""
-    if not unresolved_cks or not turns:
-        return {}
+) -> dict[str, Any]:
+    """Ask a running local LLM (via Roshi Environment/Model Manager) to infer speaker labels AND repair obvious turn-level misattributions."""
+    if not turns:
+        return {"clusters": {}, "turn_fixes": [], "llm_model": None}
     try:
-        from .intelligence import _discover_running_local_llm
+        from .intelligence import _discover_running_local_llm, _extract_llm_json
     except Exception:
-        return {}
+        return {"clusters": {}, "turn_fixes": [], "llm_model": None}
     llm = _discover_running_local_llm()
     if not llm:
-        return {}
+        return {"clusters": {}, "turn_fixes": [], "llm_model": None}
     import ssl
     import urllib.request
 
-    lines = []
-    for t in turns[:140]:
+    # Representative sample across opening, middle, and ending turns
+    total = len(turns)
+    if total <= 150:
+        indices = list(range(total))
+    else:
+        mid_start = max(85, total // 2 - 20)
+        indices = (
+            list(range(0, 85))
+            + list(range(mid_start, min(total - 25, mid_start + 40)))
+            + list(range(max(0, total - 25), total))
+        )
+    lines: list[str] = []
+    prev_i = -1
+    for i in indices:
+        if prev_i >= 0 and i > prev_i + 1:
+            lines.append(f"... ({i - prev_i - 1} turns omitted) ...")
+        prev_i = i
+        t = turns[i]
         ck = cluster_key_fn(t)
+        # Only show already-locked manual labels; hide stale auto-guesses so the LLM reasons with zero anchor bias
+        locked_sp = known_map.get(ck)
+        tag = f"{ck} / {locked_sp}" if locked_sp else ck
         txt = " ".join(str(t.get("text") or "").split())
         if txt:
-            lines.append(f"[{ck}] {txt[:220]}")
+            lines.append(f"turn={int(t.get('turn_index', i + 1))} [{tag}] {txt[:260]}")
+
     known_str = ", ".join(f"{k}={v}" for k, v in known_map.items())
     user_prompt = (
         f"Recording title: {title or 'Audio recording'}\n"
-        f"Already known clusters: {known_str or 'None'}\n"
-        f"Unresolved clusters to infer: {', '.join(unresolved_cks)}\n\n"
-        "Return ONLY valid JSON mapping each unresolved cluster key to:\n"
-        '{"label": "Name, Title, or Name (Title)", "evidence": "brief context quote"}\n\n'
-        "Transcript excerpt:\n" + "\n".join(lines)[:9000]
+        f"Current cluster labels: {known_str or 'None'}\n"
+        f"Target clusters to identify/verify: {', '.join(target_cks) if target_cks else 'All'}\n\n"
+        "Tasks:\n"
+        "1. For each target cluster key, infer the most accurate Name, Title/Role, or Name (Title/Role) from full context.\n"
+        "   Never fabricate a proper name not grounded in the transcript or title.\n"
+        "2. Check the dialogue turns for OBVIOUS diarization turn-boundary misattributions (for example, if speaker A greets "
+        "'Hey Isaac, how are you?' and the immediate reply 'I'm good. How are you?' was accidentally assigned to speaker A instead of Isaac).\n"
+        "   Only list high-confidence turn fixes.\n\n"
+        "Return ONLY valid JSON with this exact schema:\n"
+        '{"reasoning": "2-4 concise sentences tracing who greets whom, who replies, and each speaker\'s actual role", '
+        '"clusters": {"<cluster_key>": {"label": "Name or Name (Role)", "evidence": "short quote"}}, '
+        '"turn_fixes": [{"turn_index": 2, "speaker": "Exact Speaker Label", "reason": "brief explanation"}]}\n\n'
+        "Transcript excerpt:\n" + "\n".join(lines)[:6500]
     )
     ep = llm["endpoint"]
     chat_url = ep if ep.endswith("/chat/completions") else (f"{ep}/v1/chat/completions" if not ep.endswith("/v1") else f"{ep}/chat/completions")
     payload = {
         "model": llm["model"],
         "temperature": 0.1,
-        "max_tokens": 500,
+        "max_tokens": 1024,
+        "chat_template_kwargs": {"enable_thinking": False},
         "messages": [
             {"role": "system", "content": SPEAKER_INFERENCE_SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
@@ -878,15 +916,22 @@ def _infer_clusters_via_local_llm(
         method="POST",
     )
     try:
-        with opener.open(req, timeout=20.0) as resp:
+        with opener.open(req, timeout=90.0) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        content = str(body["choices"][0]["message"]["content"]).strip()
-        if content.startswith("```"):
-            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.S).strip()
-        parsed = json.loads(content)
-        return parsed if isinstance(parsed, dict) else {}
+        content = str(body["choices"][0]["message"].get("content") or "").strip()
+        parsed = _extract_llm_json(content)
+        if not isinstance(parsed, dict):
+            return {"clusters": {}, "turn_fixes": [], "llm_model": llm.get("display_name")}
+        if "clusters" in parsed or "turn_fixes" in parsed:
+            return {
+                "clusters": parsed.get("clusters") if isinstance(parsed.get("clusters"), dict) else {},
+                "turn_fixes": parsed.get("turn_fixes") if isinstance(parsed.get("turn_fixes"), list) else [],
+                "llm_model": llm.get("display_name"),
+            }
+        # Back-compat if LLM returned flat {cluster_key: {label, evidence}}
+        return {"clusters": parsed, "turn_fixes": [], "llm_model": llm.get("display_name")}
     except Exception:
-        return {}
+        return {"clusters": {}, "turn_fixes": [], "llm_model": llm.get("display_name")}
 
 
 def _persist_synced_transcript(
@@ -1008,21 +1053,58 @@ def reanalyze_speakers_in_transcript(
         if ck not in all_clusters:
             all_clusters.append(ck)
 
-    # Step 1: Discover confirmed non-generic speaker names per cluster (user edits win)
-    cluster_named_votes: dict[str, Counter[str]] = {}
+    # Step 1: Discover ONLY manually user-confirmed speaker names per cluster (user edits win!)
+    # Auto-inferred labels from prior re-analysis passes remain eligible for upgrade when a stronger local LLM runs.
+    cluster_manual_votes: dict[str, Counter[str]] = {}
+    cluster_prior_auto: dict[str, Counter[str]] = {}
     for t in turns:
         ck = _cluster_key(t)
         sp = str(t.get("speaker") or "").strip()
         if not _is_generic_speaker(sp):
-            weight = 4 if t.get("correction_history") else 1
-            cluster_named_votes.setdefault(ck, Counter())[sp] += weight
+            hist = t.get("correction_history") or []
+            has_manual = any("re-analysis" not in str(h.get("reason") or "").lower() for h in hist)
+            has_reanalysis = any("re-analysis" in str(h.get("reason") or "").lower() for h in hist)
+            if has_manual:
+                cluster_manual_votes.setdefault(ck, Counter())[sp] += 4
+            elif not has_reanalysis:
+                # Existing non-generic label from roster/original transcript
+                cluster_prior_auto.setdefault(ck, Counter())[sp] += 1
 
     cluster_resolved: dict[str, tuple[str, str]] = {}
-    for ck, votes in cluster_named_votes.items():
+    for ck, votes in cluster_manual_votes.items():
         winner, _ = votes.most_common(1)[0]
         cluster_resolved[ck] = (winner, "user_cluster_propagation")
 
-    # Step 2: Infer names & roles for still-generic clusters (1..4 turn distinct-cluster reply lookahead!)
+    # Step 2: Try flagship local LLM FIRST across all non-manually-locked clusters so it sees every speaker together!
+    llm_turn_fixes: list[dict[str, Any]] = []
+    llm_model_used: str | None = None
+    unconfirmed_cks = [ck for ck in all_clusters if ck not in cluster_resolved]
+    if use_local_llm and unconfirmed_cks:
+        known_simple = {ck: val[0] for ck, val in cluster_resolved.items()}
+        llm_pack = _infer_clusters_via_local_llm(
+            turns,
+            unconfirmed_cks,
+            cluster_key_fn=_cluster_key,
+            known_map=known_simple,
+            title=str(pub.get("title") or ""),
+        )
+        llm_model_used = llm_pack.get("llm_model")
+        llm_clusters = llm_pack.get("clusters") or {}
+        llm_turn_fixes = llm_pack.get("turn_fixes") or []
+        for ck in unconfirmed_cks:
+            entry = llm_clusters.get(ck)
+            if isinstance(entry, dict):
+                lbl = str(entry.get("label") or "").strip()
+                if lbl and not _is_generic_speaker(lbl):
+                    cluster_resolved[ck] = (lbl, "context_llm")
+
+    # Preserve non-generic prior labels for clusters the LLM didn't resolve
+    for ck, votes in cluster_prior_auto.items():
+        if ck not in cluster_resolved:
+            winner, _ = votes.most_common(1)[0]
+            cluster_resolved[ck] = (winner, "user_cluster_propagation")
+
+    # Step 3: Fast heuristic fallback (self-intros, direct address, contextual roles) for any still-unresolved clusters
     intro_votes: dict[str, Counter[str]] = {}
     addr_votes: dict[str, Counter[str]] = {}
     role_votes: dict[str, Counter[str]] = {}
@@ -1034,7 +1116,6 @@ def reanalyze_speakers_in_transcript(
         if not txt:
             continue
 
-        # Contextual role/title cues on this cluster
         for rpat, rlabel in _ROLE_CONTEXT_RULES:
             if rpat.search(txt):
                 role_votes.setdefault(ck, Counter())[rlabel] += 2
@@ -1046,7 +1127,6 @@ def reanalyze_speakers_in_transcript(
                 if parts and parts[-1].lower() not in _NON_NAME_WORDS and parts[0].lower() not in _NON_NAME_WORDS:
                     intro_votes.setdefault(ck, Counter())[cand] += 3
 
-        # Direct address / greeting on turn `idx` -> find FIRST replying turn from a DIFFERENT cluster (within 4 turns)
         next_ck = None
         for look_idx in range(idx + 1, min(len(turns), idx + 5)):
             cand_ck = _cluster_key(turns[look_idx])
@@ -1086,32 +1166,13 @@ def reanalyze_speakers_in_transcript(
             cluster_resolved[ck] = (final_lbl, "direct_address_pairing")
             used_names.add(cand.lower())
 
-    # Apply pure contextual role/title for clusters where no proper name was spoken
     for ck, votes in role_votes.items():
         if ck in cluster_resolved:
             continue
         role_lbl, _ = votes.most_common(1)[0]
         cluster_resolved[ck] = (role_lbl, "role_heuristic")
 
-    # Step 3: Optional Local LLM contextual inference via Roshi Model Manager for remaining unresolved clusters
-    unresolved_cks = [ck for ck in all_clusters if ck not in cluster_resolved]
-    if use_local_llm and unresolved_cks:
-        known_simple = {ck: val[0] for ck, val in cluster_resolved.items()}
-        llm_res = _infer_clusters_via_local_llm(
-            turns,
-            unresolved_cks,
-            cluster_key_fn=_cluster_key,
-            known_map=known_simple,
-            title=str(pub.get("title") or ""),
-        )
-        for ck in unresolved_cks:
-            entry = llm_res.get(ck)
-            if isinstance(entry, dict):
-                lbl = str(entry.get("label") or "").strip()
-                if lbl and not _is_generic_speaker(lbl):
-                    cluster_resolved[ck] = (lbl, "context_llm")
-
-    # Step 4: Apply resolved names/titles to generic/blank turns and unify speaker_id cleanly
+    # Step 4: Apply resolved names/titles to generic OR previously auto-inferred turns (never overwriting manual user edits)
     now = _utc_now_iso()
     turns_updated = 0
     speaker_renames: dict[str, str] = {}
@@ -1121,12 +1182,16 @@ def reanalyze_speakers_in_transcript(
     for t in turns:
         ck = _cluster_key(t)
         cur_sp = str(t.get("speaker") or "").strip()
-        if ck in cluster_resolved and _is_generic_speaker(cur_sp):
+        hist = t.get("correction_history") or []
+        has_manual = any("re-analysis" not in str(h.get("reason") or "").lower() for h in hist)
+        is_replaceable = _is_generic_speaker(cur_sp) or (
+            not has_manual and ck in cluster_resolved and cluster_resolved[ck][1] == "context_llm"
+        )
+        if ck in cluster_resolved and is_replaceable:
             new_sp, method = cluster_resolved[ck]
             if new_sp != cur_sp:
                 old_disp = cur_sp or f"Speaker {int(t.get('speaker_id') or 1)}"
-                hist = t.setdefault("correction_history", [])
-                hist.append(
+                t.setdefault("correction_history", []).append(
                     {
                         "at": now,
                         "reason": f"Speaker diarization re-analysis ({method})",
@@ -1141,6 +1206,44 @@ def reanalyze_speakers_in_transcript(
                 if ck not in recorded_ck:
                     recorded_ck.add(ck)
                     inferences.append({"cluster": ck, "from": old_disp, "to": new_sp, "method": method})
+
+    # Apply high-confidence LLM turn-boundary speaker repairs (never clobbering manual user edits)
+    if llm_turn_fixes:
+        turn_by_idx = {int(t.get("turn_index", i + 1)): t for i, t in enumerate(turns)}
+        for fix in llm_turn_fixes:
+            if not isinstance(fix, dict):
+                continue
+            try:
+                tidx = int(fix.get("turn_index"))
+            except Exception:
+                continue
+            new_sp = str(fix.get("speaker") or "").strip()
+            if not new_sp or _is_generic_speaker(new_sp) or tidx not in turn_by_idx:
+                continue
+            t = turn_by_idx[tidx]
+            # Respect prior explicit manual edits (non-reanalysis)
+            prior_manual = any(
+                "re-analysis" not in str(h.get("reason") or "").lower()
+                for h in (t.get("correction_history") or [])
+            )
+            if prior_manual:
+                continue
+            cur_sp = str(t.get("speaker") or "").strip()
+            if cur_sp.lower() == new_sp.lower():
+                continue
+            fix_reason = str(fix.get("reason") or "contextual turn-boundary repair").strip()
+            t.setdefault("correction_history", []).append(
+                {
+                    "at": now,
+                    "reason": f"Speaker diarization re-analysis (context_llm_turn_repair: {fix_reason})",
+                    "previous_speaker": cur_sp,
+                    "old_speaker": cur_sp,
+                    "new_speaker": new_sp,
+                }
+            )
+            t["speaker"] = new_sp
+            turns_updated += 1
+            inferences.append({"turn_index": tidx, "from": cur_sp, "to": new_sp, "method": "context_llm_turn_repair", "reason": fix_reason})
 
     # Re-index speaker_id cleanly so unified speakers share one consistent ID
     name_to_sid: dict[str, int] = {}

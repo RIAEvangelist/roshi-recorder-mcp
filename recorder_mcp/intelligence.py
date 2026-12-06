@@ -200,19 +200,60 @@ def is_generic_timestamp_title(title: str) -> bool:
     return False
 
 
+def _extract_llm_json(raw_text: str) -> dict[str, Any] | None:
+    """Strip <think>...</think> blocks and markdown fences, then parse the outer JSON object."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return None
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I).strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        pass
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(text[start : end + 1])
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+    return None
+
+
+def _is_non_chat_model(inst: dict[str, Any]) -> bool:
+    name = " ".join(
+        str(inst.get(k) or "") for k in ("display_name", "model_id", "api_model", "file_path")
+    ).lower()
+    return any(tok in name for tok in ("codec", "nanocodec", "magpie", "kokoro", "diarization", "parakeet", "whisper"))
+
+
+_LLM_DISCOVERY_CACHE: dict[str, Any] = {"ts": 0.0, "llm": None}
+
+
 def _discover_running_local_llm() -> dict[str, str] | None:
-    """Query Roshi Environment / Model Manager for any currently running local OpenAI-compatible LLM."""
+    """Query Roshi Environment / Model Manager for any currently running local OpenAI-compatible LLM (60s TTL cache)."""
+    import time as _time
+
+    now = _time.monotonic()
+    if now - float(_LLM_DISCOVERY_CACHE.get("ts") or 0.0) < 60.0 and _LLM_DISCOVERY_CACHE.get("llm"):
+        return _LLM_DISCOVERY_CACHE["llm"]
+
     ctx = ssl._create_unverified_context()
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
         urllib.request.HTTPSHandler(context=ctx),
     )
+    candidates: list[dict[str, str]] = []
     for url in (
-        "https://roshi.env.local/api/v1/models/status",
         "https://roshi.models.local/api/v1/status",
+        "https://roshi.env.local/api/v1/models/status",
     ):
         try:
-            with opener.open(url, timeout=1.2) as resp:
+            with opener.open(url, timeout=12.0) as resp:
                 if resp.status != 200:
                     continue
                 data = json.loads(resp.read().decode("utf-8"))
@@ -220,18 +261,37 @@ def _discover_running_local_llm() -> dict[str, str] | None:
             continue
         instances = data.get("managed_instances") or data.get("instances") or []
         for inst in instances:
-            if not isinstance(inst, dict):
+            if not isinstance(inst, dict) or _is_non_chat_model(inst):
+                continue
+            status = str(inst.get("status") or "running").lower()
+            if status in ("stopped", "error", "failed", "exited"):
                 continue
             mod = str(inst.get("modality") or "").lower()
             tags = [str(t).lower() for t in (inst.get("task_tags") or [])]
             if mod in ("llm", "chat", "text") or any(t in ("llm", "chat", "summarize") for t in tags):
-                ep = str(inst.get("endpoint") or inst.get("base_url") or inst.get("url") or "").rstrip("/")
+                ep = str(
+                    inst.get("endpoint_url") or inst.get("endpoint") or inst.get("base_url") or inst.get("url") or ""
+                ).rstrip("/")
                 if ep:
-                    return {
-                        "endpoint": ep,
-                        "model": str(inst.get("api_model") or inst.get("model_id") or inst.get("display_name") or "local"),
-                        "display_name": str(inst.get("display_name") or inst.get("model_id") or "Local LLM"),
-                    }
+                    candidates.append(
+                        {
+                            "endpoint": ep,
+                            "model": str(inst.get("api_model") or inst.get("model_name") or inst.get("model_id") or inst.get("display_name") or "local"),
+                            "display_name": str(inst.get("model_name") or inst.get("display_name") or inst.get("model_id") or "Local LLM"),
+                        }
+                    )
+        if candidates:
+            candidates.sort(
+                key=lambda c: (
+                    1 if any(k in c["display_name"].lower() for k in ("qwen3.8", "qwen3.6", "qwen3.5", "gemma-4", "27b", "31b", "35b")) else 0
+                ),
+                reverse=True,
+            )
+            _LLM_DISCOVERY_CACHE["ts"] = now
+            _LLM_DISCOVERY_CACHE["llm"] = candidates[0]
+            return candidates[0]
+    _LLM_DISCOVERY_CACHE["ts"] = now - 50.0  # short 10s negative cache
+    _LLM_DISCOVERY_CACHE["llm"] = None
     return None
 
 
@@ -258,12 +318,13 @@ def _try_local_llm_analysis(
     )
     user_prompt = (
         f"Current title: {title}\nDate: {created_at}\nDuration: {duration_display}\n\n"
-        f"Transcript:\n{turns_excerpt[:10000]}"
+        f"Transcript:\n{turns_excerpt[:6500]}"
     )
     payload = {
         "model": llm["model"],
         "temperature": 0.2,
-        "max_tokens": 700,
+        "max_tokens": 1024,
+        "chat_template_kwargs": {"enable_thinking": False},
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -283,13 +344,10 @@ def _try_local_llm_analysis(
         method="POST",
     )
     try:
-        with opener.open(req, timeout=25.0) as resp:
+        with opener.open(req, timeout=90.0) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        content = str(body["choices"][0]["message"]["content"]).strip()
-        if content.startswith("```"):
-            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.S).strip()
-        parsed = json.loads(content)
-        return parsed if isinstance(parsed, dict) else None
+        content = str(body["choices"][0]["message"].get("content") or "").strip()
+        return _extract_llm_json(content)
     except Exception:
         return None
 

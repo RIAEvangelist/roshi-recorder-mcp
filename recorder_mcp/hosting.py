@@ -491,6 +491,12 @@ class HostingManager:
         self._activity_lock = threading.Lock()
         self._transcribe_jobs: dict[str, dict[str, Any]] = {}
         self._transcribe_lock = threading.Lock()
+        # Pre-warm Roshi Model Manager LLM discovery in the background so interactive LLM buttons respond immediately
+        try:
+            from .intelligence import _discover_running_local_llm
+            threading.Thread(target=_discover_running_local_llm, daemon=True, name="roshi-llm-warmup").start()
+        except Exception:
+            pass
         self._analyzing_ids: set[str] = set()
         self._batch_analyze_job: dict[str, Any] | None = None
         self._batch_analyze_lock = threading.Lock()
