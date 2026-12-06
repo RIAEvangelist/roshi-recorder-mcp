@@ -547,24 +547,53 @@ def analyze_recording(
             ev["quote"] = policy.redact_text(str(ev.get("quote") or ""))
             ev["speaker"] = policy.redact_text(str(ev.get("speaker") or ""))
 
-    original_title = pub["title"]
-    is_generic = is_generic_timestamp_title(original_title)
-    title_applied = False
-    if apply_smart_title_if_generic and is_generic and result["suggested_title"] and result["suggested_title"] != original_title:
+    t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
+    prev_an: dict[str, Any] = {}
+    if t_dir and (t_dir / ANALYSIS_FILENAME).is_file():
+        try:
+            loaded = json.loads((t_dir / ANALYSIS_FILENAME).read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                prev_an = loaded
+        except Exception:
+            prev_an = {}
+
+    user_modified_title = bool(prev_an.get("user_modified_title", False))
+    prev_title_applied = bool(prev_an.get("title_applied", False))
+    original_title = str(prev_an.get("original_title") or pub["title"])
+    current_title = pub["title"]
+    is_generic = is_generic_timestamp_title(current_title)
+
+    # Once the user modifies a title, keep it exactly as they set it forever
+    if user_modified_title:
+        result["suggested_title"] = current_title
+        title_applied = True
+        title_just_applied = False
+    elif (
+        apply_smart_title_if_generic
+        and not prev_title_applied
+        and is_generic
+        and result["suggested_title"]
+        and result["suggested_title"] != current_title
+    ):
         vault.update_local_metadata(raw["recording_id"], title=result["suggested_title"])
         title_applied = True
+        title_just_applied = True
+    else:
+        title_applied = prev_title_applied
+        title_just_applied = False
 
     now = _utc_now_iso()
     saved_payload = {
         "recording_id": raw["recording_id"],
         "original_title": original_title,
-        "is_generic_title": is_generic,
+        "is_generic_title": False if title_just_applied else is_generic,
         "title_applied": title_applied,
+        "title_just_applied": title_just_applied,
+        "user_modified_title": user_modified_title,
         "analyzed_at": now,
         **result,
     }
 
-    t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
     if t_dir and t_dir.is_dir():
         ap = t_dir / ANALYSIS_FILENAME
         tmp = ap.with_suffix(".json.tmp")
@@ -594,14 +623,22 @@ def rename_recording_title(
     old_title = str(raw.get("title") or "")
     updated = vault.update_local_metadata(raw["recording_id"], title=cleaned)
 
-    # Record original_title inside analysis.json if present (non-destructive provenance)
+    # Persist user_modified_title=True & original_title inside analysis.json so modified titles stay permanently
     t_dir = Path(raw["transcript_dir"]) if raw.get("transcript_dir") else None
-    if t_dir and (t_dir / ANALYSIS_FILENAME).is_file():
+    if t_dir and t_dir.is_dir():
         try:
             ap = t_dir / ANALYSIS_FILENAME
-            adata = json.loads(ap.read_text(encoding="utf-8"))
+            adata: dict[str, Any] = {}
+            if ap.is_file():
+                loaded = json.loads(ap.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    adata = loaded
+            adata.setdefault("recording_id", raw["recording_id"])
             adata.setdefault("original_title", old_title)
+            adata["suggested_title"] = cleaned
             adata["title_applied"] = True
+            adata["user_modified_title"] = True
+            adata["is_generic_title"] = False
             tmp = ap.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(adata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             os.replace(tmp, ap)

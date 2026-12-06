@@ -204,6 +204,16 @@ class RecordingsVault:
 
         existing = self.get_recording_raw(rid)
         title = str(metadata.get("title") or (existing["title"] if existing else "Untitled"))
+        # Preserve smart-applied or user-modified local titles across future cloud re-syncs
+        if existing and existing.get("title") and existing.get("transcript_dir"):
+            ap = Path(str(existing["transcript_dir"])) / "analysis.json"
+            if ap.is_file():
+                try:
+                    adata = json.loads(ap.read_text(encoding="utf-8"))
+                    if isinstance(adata, dict) and (adata.get("user_modified_title") or adata.get("title_applied")):
+                        title = str(existing["title"])
+                except Exception:
+                    pass
         created_at = str(metadata.get("created_at") or (existing["created_at"] if existing else ""))
         created_epoch = float(metadata.get("created_epoch") or (existing["created_epoch"] if existing else 0.0))
         duration_seconds = float(metadata.get("duration_seconds") or (existing["duration_seconds"] if existing else 0.0))

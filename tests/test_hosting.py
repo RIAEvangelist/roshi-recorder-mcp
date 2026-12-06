@@ -1288,7 +1288,7 @@ def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path:
             assert "evidence_noteworthy" in tag_ids
             assert any(tid.startswith("emotion:") for tid in tag_ids)
 
-            # 4. Opening Studio auto-generates concise Gist, Vibe, Sentiment, Action Items & Timestamped Safety Flags
+            # 4. Opening Studio auto-generates Gist, Vibe, Sentiment, Safety Flags AND auto-applies relevant title ONCE
             code, sbody, _ = _http_call(port, f"/api/v1/vault/recordings/{rid}")
             assert code == 200
             studio = json.loads(sbody)
@@ -1297,7 +1297,10 @@ def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path:
             assert an["gist"]
             assert an["vibe_and_feel"]
             assert an["sentiment"]
-            assert an["suggested_title"] != "Dec 4 at 15:20"
+            assert an["title_applied"] is True
+            assert an["original_title"] == "Dec 4 at 15:20"
+            assert studio["recording"]["title"] != "Dec 4 at 15:20"
+            assert studio["title_just_applied"] is True
             assert len(an["key_points"]) >= 1
             assert len(an["action_items"]) >= 1
             flag_ids = {f["tag_id"] for f in an["noteworthy_flags"]}
@@ -1316,16 +1319,7 @@ def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path:
             finally:
                 clear_transcribing_marker(rec["transcript_dir"])
 
-            # 6. Explicit analyze + rename endpoints update title and preserve original_title
-            code, abody, _ = _http_call(
-                port,
-                f"/api/v1/vault/recordings/{rid}/analyze",
-                method="POST",
-                payload={"prefer_local_llm": False, "apply_smart_title_if_generic": False},
-            )
-            assert code == 200
-            assert json.loads(abody)["analysis"]["recording_id"] == rid
-
+            # 6. Manual rename locks user_modified_title=True forever (survives re-analyze AND cloud re-sync!)
             code, rbody, _ = _http_call(
                 port,
                 f"/api/v1/vault/recordings/{rid}/rename",
@@ -1335,10 +1329,22 @@ def test_gist_smart_titles_safety_emotions_lifecycle_and_local_avatars(tmp_path:
             assert code == 200
             rdata = json.loads(rbody)
             assert rdata["title"] == "Officer Ramirez — Domestic Violence & Protective Order Call"
-            assert rdata["previous_title"] == "Dec 4 at 15:20"
             assert rdata["studio"]["is_generic_title"] is False
             saved_an = json.loads((Path(rec["transcript_dir"]) / "analysis.json").read_text(encoding="utf-8"))
             assert saved_an["original_title"] == "Dec 4 at 15:20"
+            assert saved_an["user_modified_title"] is True
+
+            # Re-analyzing or cloud re-syncing MUST NOT overwrite the user's modified title
+            code, abody, _ = _http_call(
+                port,
+                f"/api/v1/vault/recordings/{rid}/analyze",
+                method="POST",
+                payload={"prefer_local_llm": False, "apply_smart_title_if_generic": True},
+            )
+            assert code == 200
+            assert json.loads(abody)["studio"]["recording"]["title"] == "Officer Ramirez — Domestic Violence & Protective Order Call"
+            vault.upsert_recording({"recording_id": rid, "title": "Dec 4 at 15:20"}, account="foggystarkeeper_drive")
+            assert vault.get_recording(rid)["title"] == "Officer Ramirez — Domestic Violence & Protective Order Call"
 
             # 7. Batch smart-title endpoint runs and completes cleanly
             wav2 = _write_test_wav(tmp_path / "memo2.wav", duration_sec=1.5)

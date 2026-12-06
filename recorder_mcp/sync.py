@@ -221,6 +221,24 @@ def download_single_recording(
         audio_tags=audio_tags,
         waveform=waveform,
     )
+    # On first sync, auto-generate concise gist, safety/emotion tags, and apply relevant title once if generic
+    if saved.get("transcript_dir") and (downloaded_audio or not (Path(saved["transcript_dir"]) / "analysis.json").is_file()):
+        try:
+            from .intelligence import analyze_recording
+
+            an = analyze_recording(
+                vault,
+                policy,
+                saved["recording_id"],
+                apply_smart_title_if_generic=True,
+                prefer_local_llm=False,
+            )
+            if an.get("title_just_applied"):
+                refreshed = vault.get_recording(saved["recording_id"])
+                if refreshed:
+                    saved = refreshed
+        except Exception:
+            pass
     return {
         "status": "downloaded" if downloaded_audio else "synced_metadata",
         "downloaded_audio": downloaded_audio,

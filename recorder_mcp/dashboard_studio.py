@@ -800,9 +800,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     .studio-tags-bar {
       margin-top: 8px;
+      width: 100%;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px 6px;
       flex-wrap: wrap;
     }
     .studio-tag-pill {
@@ -1484,32 +1485,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div id="studio-active" style="display:none;">
             <div class="studio-head">
               <div class="studio-title-row">
-                <div style="min-width:0; flex:1;">
-                  <div class="studio-title-main">
-                    <img id="studio-account-avatar" class="acct-avatar-sm" alt="" style="display:none;">
-                    <h2 id="studio-rec-title" class="studio-title">—</h2>
-                    <span id="studio-lifecycle-pill" class="lc-pill lc-draft" style="display:none;"></span>
-                    <button type="button" id="studio-rename-btn" class="ghost xs" onclick="startInlineRename()" title="Rename this recording title">✎ Rename</button>
-                  </div>
-                  <form id="studio-rename-form" class="inline-rename-form" onsubmit="submitInlineRename(event)">
-                    <input id="studio-rename-input" type="text" placeholder="Enter a clear, descriptive title…" autocomplete="off">
-                    <button type="submit" class="primary xs">Save Title</button>
-                    <button type="button" class="ghost xs" onclick="cancelInlineRename()">Cancel</button>
-                  </form>
-                  <div id="studio-rec-meta" class="studio-meta"></div>
-                  <div id="smart-title-bar" class="smart-title-bar">
-                    <div style="min-width:0; flex:1;">
-                      <strong style="color:var(--gold);">✦ Suggested Relevant Title:</strong>
-                      <span id="smart-title-text" style="color:var(--text); margin-left:4px;"></span>
-                    </div>
-                    <div class="row" style="gap:6px;">
-                      <button type="button" class="primary xs" onclick="applySuggestedTitle()">Apply Title</button>
-                      <button type="button" class="ghost xs" onclick="refreshStudioAnalysis(true)" title="Re-analyze (uses running local LLM if available)">Re-Analyze</button>
-                    </div>
-                  </div>
-                  <div id="studio-tags-bar" class="studio-tags-bar"></div>
+                <div class="studio-title-main" style="min-width:0; flex:1;">
+                  <img id="studio-account-avatar" class="acct-avatar-sm" alt="" style="display:none;">
+                  <h2 id="studio-rec-title" class="studio-title">—</h2>
+                  <span id="studio-lifecycle-pill" class="lc-pill lc-draft" style="display:none;"></span>
+                  <button type="button" id="studio-rename-btn" class="ghost xs" onclick="startInlineRename()" title="Rename this recording title (modified titles stay permanently)">✎ Rename</button>
                 </div>
-                <div class="row" style="gap:6px; align-items:center;">
+                <div class="row" style="gap:6px; align-items:center; flex-shrink:0;">
                   <select id="studio-tx-profile" aria-label="GPU transcription quality profile" style="padding:5px 8px; font-size:0.76rem;">
                     <option value="dual" selected>GPU: Dual (Recommended)</option>
                     <option value="court">GPU: Court Max</option>
@@ -1519,6 +1501,23 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <span id="studio-edit-status" class="muted" style="font-size:0.78rem;"></span>
                 </div>
               </div>
+              <form id="studio-rename-form" class="inline-rename-form" onsubmit="submitInlineRename(event)">
+                <input id="studio-rename-input" type="text" placeholder="Enter a clear, descriptive title…" autocomplete="off">
+                <button type="submit" class="primary xs">Save Title</button>
+                <button type="button" class="ghost xs" onclick="cancelInlineRename()">Cancel</button>
+              </form>
+              <div id="studio-rec-meta" class="studio-meta"></div>
+              <div id="smart-title-bar" class="smart-title-bar">
+                <div style="min-width:0; flex:1;">
+                  <strong style="color:var(--gold);">✦ Suggested Relevant Title:</strong>
+                  <span id="smart-title-text" style="color:var(--text); margin-left:4px;"></span>
+                </div>
+                <div class="row" style="gap:6px;">
+                  <button type="button" class="primary xs" onclick="applySuggestedTitle()">Apply Title</button>
+                  <button type="button" class="ghost xs" onclick="refreshStudioAnalysis(true)" title="Re-analyze (uses running local LLM if available)">Re-Analyze</button>
+                </div>
+              </div>
+              <div id="studio-tags-bar" class="studio-tags-bar"></div>
               <div id="studio-transcribing-note" class="tx-live-note" role="status" aria-live="polite">
                 <div class="mokugyo-stage" style="width:30px; height:30px;">
                   <div class="mokugyo-ripple"></div>
@@ -2815,26 +2814,33 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
       }
 
+      const origTitle = studio.analysis && studio.analysis.original_title ? String(studio.analysis.original_title).trim() : '';
       const metaParts = [
         'Account: ' + (rec.account || 'local'),
         'Date: ' + (rec.created_at ? formatTimestamp(rec.created_at) : '—'),
         'Duration: ' + fmtTime(rec.duration_seconds || 0),
         'Turns: ' + (studio.turn_count || 0),
-        rec.audio_sha256 ? ('SHA-256: ' + String(rec.audio_sha256).slice(0, 12) + '…') : ''
+        rec.audio_sha256 ? ('SHA-256: ' + String(rec.audio_sha256).slice(0, 12) + '…') : '',
+        (origTitle && origTitle !== String(rec.title || '').trim()) ? ('Original: ' + origTitle) : ''
       ].filter(Boolean);
       document.getElementById('studio-rec-meta').innerHTML = metaParts.map((p) => '<span>' + escapeHtml(p) + '</span>').join('');
 
-      // Suggested Smart Title bar (when suggested title improves on a generic timestamp title)
+      // Suggested Smart Title bar: hidden once applied automatically or modified by user
       const stBar = document.getElementById('smart-title-bar');
       const stTxt = document.getElementById('smart-title-text');
-      const sugTitle = studio.analysis && studio.analysis.suggested_title ? String(studio.analysis.suggested_title).trim() : '';
+      const anMeta = studio.analysis || {};
+      const sugTitle = anMeta.suggested_title ? String(anMeta.suggested_title).trim() : '';
+      const titleLocked = !!(anMeta.user_modified_title || anMeta.title_applied);
       if (stBar && stTxt) {
-        if (sugTitle && sugTitle !== String(rec.title || '').trim()) {
+        if (!titleLocked && sugTitle && sugTitle !== String(rec.title || '').trim()) {
           stTxt.textContent = sugTitle;
           stBar.classList.add('visible');
         } else {
           stBar.classList.remove('visible');
         }
+      }
+      if (studio.title_just_applied) {
+        loadVaultList();
       }
 
       const editStatus = document.getElementById('studio-edit-status');

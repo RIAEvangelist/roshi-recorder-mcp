@@ -719,7 +719,9 @@ class HostingManager:
             tx_active = self._get_active_transcription_for(rid, tdir_p)
             cached_an = load_cached_analysis(tdir_p)
             title_str = str(it.get("title") or "")
-            is_gen_title = is_generic_timestamp_title(title_str)
+            is_gen_title = is_generic_timestamp_title(title_str) and not bool(
+                (cached_an or {}).get("user_modified_title") or (cached_an or {}).get("title_applied")
+            )
             if is_gen_title:
                 generic_title_count += 1
             is_dl = bool(active_dl_title and title_str.strip().lower() == active_dl_title)
@@ -845,18 +847,35 @@ class HostingManager:
         plain_text = " ".join(str(t.get("text") or "") for t in (payload.get("turns") or []))
 
         cached_an = load_cached_analysis(tdir)
-        if cached_an is None and payload.get("turns"):
+        title_just_applied = False
+        needs_first_auto_title = bool(
+            payload.get("turns")
+            and (
+                cached_an is None
+                or (
+                    not cached_an.get("user_modified_title")
+                    and not cached_an.get("title_applied")
+                    and is_generic_timestamp_title(str(rec.get("title") or ""))
+                )
+            )
+        )
+        if needs_first_auto_title:
             try:
-                # Fast (<15ms) local extractive gist + smart title + safety flags on first open
+                # Fast (<15ms) local extractive gist + one-time smart title + safety flags on first open
                 cached_an = analyze_recording(
                     vault,
                     pol,
                     rid,
-                    apply_smart_title_if_generic=False,
+                    apply_smart_title_if_generic=True,
                     prefer_local_llm=False,
                 )
+                if cached_an.get("title_just_applied"):
+                    title_just_applied = True
+                    updated_rec = vault.get_recording(rid)
+                    if updated_rec:
+                        rec["title"] = updated_rec["title"]
             except Exception:
-                cached_an = None
+                pass
 
         has_court = bool(payload.get("court", {}).get("has_job_court_files")) or bool(rec.get("transcription_job_dir"))
         lifecycle = compute_lifecycle_status(
@@ -875,6 +894,7 @@ class HostingManager:
         )
         payload["lifecycle"] = lifecycle
         payload["is_generic_title"] = is_generic_timestamp_title(str(rec.get("title") or ""))
+        payload["title_just_applied"] = title_just_applied
         payload["analysis"] = cached_an
         payload["content_tags"] = classify_recording_tags(
             rec,
@@ -964,8 +984,11 @@ class HostingManager:
                 all_recs = vault.list_recordings(include_deleted_remotely=True, limit=10_000, offset=0)
                 targets = []
                 for r in all_recs:
+                    an_prev = load_cached_analysis(r.get("transcript_dir"))
+                    if an_prev and (an_prev.get("user_modified_title") or an_prev.get("title_applied")):
+                        continue
                     gen = is_generic_timestamp_title(str(r.get("title") or ""))
-                    has_an = bool(load_cached_analysis(r.get("transcript_dir")))
+                    has_an = bool(an_prev)
                     if (only_generic and gen) or (not only_generic and (gen or not has_an)):
                         targets.append(r)
 
