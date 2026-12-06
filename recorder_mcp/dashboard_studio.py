@@ -63,6 +63,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
   <meta name="theme-color" content="#08101c">
   <style>
     :root {
+      color-scheme: dark;
       --bg: #08101c;
       --bg-2: #0d1829;
       --card: rgba(15, 25, 42, 0.90);
@@ -83,6 +84,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
     }
     * { box-sizing: border-box; }
+    * { scrollbar-width: thin; scrollbar-color: rgba(212,168,83,0.34) rgba(8,16,28,0.6); }
+    *::-webkit-scrollbar { width: 8px; height: 8px; }
+    *::-webkit-scrollbar-track { background: rgba(8,16,28,0.6); border-radius: 999px; }
+    *::-webkit-scrollbar-thumb { background: rgba(212,168,83,0.34); border-radius: 999px; }
+    *::-webkit-scrollbar-thumb:hover { background: rgba(212,168,83,0.58); }
     html, body {
       margin: 0;
       padding: 0;
@@ -221,7 +227,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     button.sm, .btn.sm { padding: 5px 10px; font-size: 0.78rem; border-radius: 7px; }
     button.xs, .btn.xs { padding: 3px 8px; font-size: 0.73rem; border-radius: 6px; }
 
-    input[type="text"], input[type="search"], input[type="password"], select, textarea {
+    input[type="text"], input[type="search"], input[type="password"], input[type="number"], select, textarea {
       background: #070e18;
       border: 1px solid rgba(148,163,184,0.28);
       color: var(--text);
@@ -316,40 +322,40 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       border: 1px solid rgba(245,158,11,0.42);
     }
 
-    /* Global Live Sync Progress Banner (visible across all tabs) */
+    /* Compact Global Live Sync Progress Strip (visible on every tab without pushing content below the fold) */
     .sync-banner {
       display: none;
-      margin-bottom: 14px;
-      padding: 14px 16px;
-      border-radius: 14px;
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      border-radius: 13px;
       background: linear-gradient(135deg, rgba(15, 25, 42, 0.96), rgba(10, 22, 38, 0.96));
       border: 1px solid rgba(56, 189, 248, 0.48);
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
     }
     .sync-banner.visible { display: block; }
-    .sync-banner.completed { border-color: rgba(52, 211, 153, 0.48); }
+    .sync-banner.completed { border-color: rgba(52, 211, 153, 0.44); }
     .sync-banner.failed { border-color: rgba(248, 113, 113, 0.52); }
     .sync-banner-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
     }
-    .sync-banner-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
-    .sync-banner-title { font-size: 0.94rem; font-weight: 700; color: var(--gold); }
-    .sync-banner-sub { font-size: 0.81rem; color: #dbeafe; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sync-pills { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .sync-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .sync-banner-title { font-size: 0.88rem; font-weight: 700; color: var(--gold); }
+    .sync-banner-sub { font-size: 0.78rem; color: #dbeafe; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sync-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .sync-stat {
-      font-size: 0.74rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px;
       background: rgba(148, 163, 184, 0.14); color: var(--text);
     }
     .sync-stat.new { background: var(--cyan-soft); color: var(--cyan); }
     .sync-stat.ok { background: var(--green-soft); color: var(--green); }
     .sync-stat.err { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
     .sync-bar-track {
-      margin-top: 10px;
-      height: 8px;
+      margin-top: 8px;
+      height: 5px;
       border-radius: 999px;
       background: rgba(148, 163, 184, 0.16);
       overflow: hidden;
@@ -370,7 +376,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       100% { transform: translateX(310%); }
     }
     .sync-log {
-      margin-top: 9px;
+      margin-top: 8px;
       max-height: 120px;
       overflow-y: auto;
       padding: 8px 10px;
@@ -378,10 +384,92 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       background: rgba(5, 10, 18, 0.82);
       border: 1px solid var(--border-soft);
       font-family: var(--mono);
-      font-size: 0.75rem;
-      line-height: 1.5;
+      font-size: 0.74rem;
+      line-height: 1.48;
       color: #cbd5e1;
       white-space: pre-wrap;
+    }
+
+    /* Per-Account Progress & Activity Timeline */
+    .acct-progress-wrap {
+      margin-top: 8px;
+      max-width: 380px;
+    }
+    .acct-progress-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.73rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .acct-progress-track {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148,163,184,0.16);
+      overflow: hidden;
+    }
+    .acct-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--gold), var(--green));
+      transition: width 0.3s ease;
+    }
+    .acct-progress-fill.syncing {
+      background: linear-gradient(90deg, var(--cyan), var(--gold));
+    }
+    .watcher-countdown-wrap {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(56,189,248,0.08);
+      border: 1px solid rgba(56,189,248,0.28);
+      display: none;
+    }
+    .watcher-countdown-wrap.visible { display: block; }
+    .activity-feed {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+    .activity-row {
+      display: grid;
+      grid-template-columns: 74px 72px minmax(0, 1fr);
+      gap: 10px;
+      align-items: baseline;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: rgba(8,16,28,0.68);
+      border: 1px solid var(--border-soft);
+      font-size: 0.79rem;
+    }
+    .activity-time { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+    .activity-badge {
+      font-size: 0.67rem; font-weight: 700; text-transform: uppercase;
+      padding: 2px 7px; border-radius: 999px; text-align: center;
+      background: rgba(148,163,184,0.16); color: var(--muted);
+    }
+    .activity-badge.new { background: var(--cyan-soft); color: var(--cyan); }
+    .activity-badge.ok, .activity-badge.live { background: var(--green-soft); color: var(--green); }
+    .activity-badge.error { background: rgba(248,113,113,0.18); color: #fca5a5; }
+    .activity-body { min-width: 0; }
+    .activity-title { color: var(--text); font-weight: 600; }
+    .activity-detail { color: var(--muted); font-size: 0.74rem; margin-top: 1px; }
+    .rules-strip {
+      margin-top: 10px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .rule-chip {
+      font-size: 0.74rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(212,168,83,0.12);
+      border: 1px solid rgba(212,168,83,0.34);
+      color: #fde68a;
     }
 
     /* Vault & Transcript Studio Two-Column Layout */
@@ -1042,6 +1130,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <span id="global-sync-new" class="sync-stat new">↓ New: 0</span>
           <span id="global-sync-ok" class="sync-stat ok">✓ In Vault: 0</span>
           <span id="global-sync-err" class="sync-stat err" style="display:none;">⚠ Errors: 0</span>
+          <button type="button" id="global-sync-log-toggle" class="ghost xs" onclick="toggleSyncLogDrawer()">Live Log ▾</button>
           <button type="button" id="global-sync-dismiss" class="ghost xs" style="display:none;" onclick="dismissSyncBanner()">✕ Dismiss</button>
         </div>
       </div>
@@ -1094,7 +1183,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
             </div>
             <input id="vault-search-input" class="explorer-search" type="search" placeholder="Search transcripts, titles, speakers…" oninput="debouncedVaultSearch()">
-            <div id="vault-account-chips" class="account-chips"></div>
+            <select id="vault-account-select" aria-label="Filter recordings by account" onchange="onVaultAccountSelect(this.value)" style="width:100%; padding:7px 10px; font-size:0.81rem;">
+              <option value="">All Accounts</option>
+            </select>
           </div>
           <div id="vault-list" class="vault-list">
             <div class="muted" style="padding:18px; text-align:center;">Loading recordings…</div>
@@ -1126,7 +1217,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
             <!-- Sticky Audio Player + Highlight-to-Listen Dock -->
             <div class="player-dock">
-              <audio id="studio-audio" preload="metadata" style="display:none;"></audio>
+              <audio id="studio-audio" preload="none" style="display:none;"></audio>
               <div class="player-controls">
                 <button type="button" id="play-pause-btn" class="primary sm" onclick="togglePlayPause()">▶ Play</button>
                 <button type="button" class="ghost sm" onclick="seekRelative(-5)" title="Rewind 5 seconds">↺ -5s</button>
@@ -1243,13 +1334,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               <option value="300">Poll every 5m</option>
             </select>
             <button type="button" id="watcher-toggle-btn" class="green sm" onclick="toggleAutoSyncWatcher()">Start Live Auto-Sync</button>
-            <button type="button" class="cyan sm" onclick="triggerWatcherPollOnce()">Check Now</button>
+            <button type="button" id="watcher-check-btn" class="cyan sm" onclick="triggerWatcherPollOnce()">Check Now</button>
             <select id="sync-profile" aria-label="Sync resource profile" style="padding:5px 8px; font-size:0.78rem;">
               <option value="balanced" selected>Balanced CPU</option>
               <option value="gentle">Gentle CPU</option>
               <option value="max">Max Speed</option>
             </select>
-            <button type="button" class="primary sm" onclick="triggerSyncNow('')">Sync All Accounts Now</button>
+            <button type="button" id="sync-all-btn" class="primary sm" onclick="triggerSyncNow('')">Sync All Accounts Now</button>
           </div>
         </h2>
         <div class="kpis" style="margin-bottom:10px;">
@@ -1258,9 +1349,19 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="kpi"><div class="k">Last Poll</div><div class="v" id="sync-kpi-lastpoll" style="font-size:0.84rem;">Never</div></div>
           <div class="kpi"><div class="k">Session Heartbeat</div><div class="v" id="sync-kpi-heartbeat" style="font-size:0.84rem;">Idle</div></div>
         </div>
-        <div class="row" style="justify-content:space-between;">
+        <div id="watcher-countdown-wrap" class="watcher-countdown-wrap">
+          <div class="row" style="justify-content:space-between; font-size:0.80rem;">
+            <span style="color:var(--cyan); font-weight:700;" id="watcher-countdown-label">Live Watcher Active — Next cloud check in 30s</span>
+            <span class="muted" id="watcher-countdown-sub" style="font-size:0.75rem;">Auto-downloads new Google Recorder files + SHA-256 hashes as they arrive</span>
+          </div>
+          <div class="sync-bar-track" style="margin-top:6px;">
+            <div id="watcher-countdown-bar" class="sync-bar-fill" style="width:100%;"></div>
+          </div>
+        </div>
+        <div id="watcher-rules-strip" class="rules-strip" style="display:none;"></div>
+        <div class="row" style="justify-content:space-between; margin-top:10px;">
           <p class="muted" style="margin:0;">Connected accounts below automatically download new Google Recorder files + SHA-256 hashes into your local vault as they happen when Live Auto-Sync is running.</p>
-          <button type="button" class="ghost sm" onclick="runHeartbeatCheck()">Run Session Heartbeat Check</button>
+          <button type="button" id="heartbeat-check-btn" class="ghost sm" onclick="runHeartbeatCheck()">Run Session Heartbeat Check</button>
         </div>
         <div id="sync-job-loader" class="mokugyo-loader" aria-live="polite" style="margin-top:10px; margin-bottom:0;">
           <div class="mokugyo-stage">
@@ -1299,6 +1400,17 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="muted">Loading connected accounts…</div>
         </div>
         <div id="accounts-toast" class="toast"></div>
+      </div>
+
+      <!-- Live Sync & Watcher Activity Timeline -->
+      <div class="card" style="margin-bottom:16px;">
+        <h2>
+          <span>Live Sync &amp; Activity Timeline</span>
+          <span class="muted" style="font-size:0.78rem; font-weight:400;">Real-time audit of downloads, cloud checks, and session heartbeats</span>
+        </h2>
+        <div id="activity-feed-list" class="activity-feed">
+          <div class="muted">No sync activity recorded yet in this session. Click "Sync All Accounts Now" or "Start Live Auto-Sync" above.</div>
+        </div>
       </div>
 
       <!-- Vault-Only Accounts Card -->
@@ -1486,8 +1598,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     // Accounts, Live Browser Discovery & Watcher polling state
     let accountPollTimer = null;
     let syncPollTimer = null;
+    let watcherCountdownTimer = null;
+    let watcherNextPollEpoch = null;
+    let watcherIntervalSec = 30;
+    let syncLogExpanded = false;
     let dismissedSyncJobId = null;
     let lastSyncDownloadedCount = 0;
+    let lastAccountsData = null;
     let browserPollTimer = null;
     let modalBrowsers = [];
     let selectedBrowserId = 'chrome';
@@ -1662,25 +1779,27 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
-    function renderVaultAccountChips(counts, total) {
-      const wrap = document.getElementById('vault-account-chips');
-      if (!wrap) return;
-      wrap.innerHTML = '';
-      const allBtn = document.createElement('button');
-      allBtn.type = 'button';
-      allBtn.className = 'acct-chip' + (!selectedAccountFilter ? ' active' : '');
-      allBtn.textContent = 'All (' + total + ')';
-      allBtn.onclick = () => { selectedAccountFilter = ''; loadVaultList(); };
-      wrap.appendChild(allBtn);
+    function onVaultAccountSelect(val) {
+      selectedAccountFilter = val || '';
+      loadVaultList();
+    }
 
+    function renderVaultAccountChips(counts, total) {
+      const sel = document.getElementById('vault-account-select');
+      if (!sel) return;
+      const cur = selectedAccountFilter || '';
+      sel.innerHTML = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'All Accounts (' + total + ' recordings)';
+      sel.appendChild(allOpt);
       counts.forEach((c) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'acct-chip' + (selectedAccountFilter === c.account ? ' active' : '');
-        b.textContent = c.account + ' (' + c.count + ')';
-        b.onclick = () => { selectedAccountFilter = c.account; loadVaultList(); };
-        wrap.appendChild(b);
+        const opt = document.createElement('option');
+        opt.value = c.account;
+        opt.textContent = c.account + ' (' + c.count + ')';
+        sel.appendChild(opt);
       });
+      sel.value = cur;
     }
 
     function renderVaultList(recordings, total) {
@@ -2496,9 +2615,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       const note = document.getElementById('connect-browser-note');
       if (note) {
+        const suffix = saveMsg ? (' · ' + saveMsg.replace(/[.!]+$/, '')) : '';
         note.textContent = liveReady
-          ? ('Live ' + chosen.name + ' profile ready — opens recorder.google.com directly inside your signed-in window with zero password typing (click Allow if prompted)' + (saveMsg ? (' · ' + saveMsg) : '') + '.')
-          : ('Remote debugging is not enabled in ' + chosen.name + ' yet. Use the 1-click button below to connect your already-signed-in profile, or launch a dedicated isolated profile' + (saveMsg ? (' · ' + saveMsg) : '') + '.');
+          ? ('Live ' + chosen.name + ' profile ready — opens recorder.google.com directly inside your signed-in window with zero password typing (click Allow if prompted)' + suffix + '.')
+          : ('Remote debugging is not enabled in ' + chosen.name + ' yet. Use the 1-click button below to connect your already-signed-in profile, or launch a dedicated isolated profile' + suffix + '.');
       }
 
       const guideCard = document.getElementById('live-guide-card');
@@ -2668,6 +2788,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function renderAccounts(data) {
+      lastAccountsData = data;
       const list = document.getElementById('accounts-list');
       if (!list) return;
       const accounts = Array.isArray(data.accounts) ? data.accounts : [];
@@ -2683,6 +2804,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (lastWatcherData && Array.isArray(lastWatcherData.connected_accounts)) {
         lastWatcherData.connected_accounts.forEach((c) => { watcherMap[c.alias] = c; });
       }
+      const activeSyncJob = lastWatcherData && lastWatcherData.sync_job && lastWatcherData.sync_job.status === 'running'
+        ? lastWatcherData.sync_job
+        : null;
+      const activeSyncProg = activeSyncJob ? (activeSyncJob.progress || {}) : null;
 
       if (!accounts.length) {
         const empty = document.createElement('div');
@@ -2719,13 +2844,33 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           defBadge.textContent = 'DEFAULT';
           titleRow.appendChild(defBadge);
         }
-        if (wInfo.auto_sync_live) {
+        const isThisSyncing = !!(activeSyncProg && (
+          String(activeSyncProg.account || '').toLowerCase() === String(acct.alias || '').toLowerCase()
+          || (activeSyncJob && activeSyncJob.account === acct.alias)
+        ));
+        if (isThisSyncing) {
+          const sb = document.createElement('span');
+          sb.className = 'badge-sync';
+          sb.textContent = 'SYNCING NOW';
+          titleRow.appendChild(sb);
+        } else if (wInfo.auto_sync_live) {
           const syncBadge = document.createElement('span');
           syncBadge.className = 'badge-sync';
           syncBadge.textContent = 'LIVE AUTO-SYNC';
           titleRow.appendChild(syncBadge);
         }
-        if (acct.has_browser_profile) {
+        const sh = wInfo.session_health || {};
+        if (sh.status === 'healthy') {
+          const hbB = document.createElement('span');
+          hbB.className = 'badge-profile';
+          hbB.textContent = 'Session Healthy';
+          titleRow.appendChild(hbB);
+        } else if (sh.reauth_required) {
+          const hbB = document.createElement('span');
+          hbB.className = 'mini-tag deleted';
+          hbB.textContent = 'Re-Sign-In Needed';
+          titleRow.appendChild(hbB);
+        } else if (acct.has_browser_profile) {
           const profBadge = document.createElement('span');
           profBadge.className = 'badge-profile';
           profBadge.textContent = 'Isolated Profile';
@@ -2738,13 +2883,39 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         emailDiv.textContent = acct.email || '(email pending verification)';
         main.appendChild(emailDiv);
 
+        const vaultCnt = Number(wInfo.vault_recording_count || 0);
+        const cloudCnt = Number(wInfo.tracked_remote_count || 0);
         const metaDiv = document.createElement('div');
         metaDiv.className = 'acct-meta';
         metaDiv.innerHTML =
-          '<span>Vault files: <strong>' + Number(wInfo.vault_recording_count || 0) + '</strong></span>' +
+          '<span>Vault files: <strong>' + vaultCnt + '</strong>' + (cloudCnt > 0 ? (' / ' + cloudCnt + ' cloud') : '') + '</span>' +
           '<span>Last verified: ' + escapeHtml(formatTimestamp(acct.last_verified_at)) + '</span>' +
-          (acct.last_sync_at ? '<span>Last sync: ' + escapeHtml(formatTimestamp(acct.last_sync_at)) + '</span>' : '');
+          '<span>Last sync: ' + escapeHtml(acct.last_sync_at ? formatTimestamp(acct.last_sync_at) : 'Not synced yet') + '</span>';
         main.appendChild(metaDiv);
+
+        // Per-Account Live Sync or Cloud-vs-Vault Progress Bar
+        const pWrap = document.createElement('div');
+        pWrap.className = 'acct-progress-wrap';
+        if (isThisSyncing && activeSyncProg) {
+          const cur = Number(activeSyncProg.current || 0);
+          const tot = Number(activeSyncProg.total || 0);
+          const pct = Number(activeSyncProg.pct || 0);
+          pWrap.innerHTML =
+            '<div class="acct-progress-head"><span style="color:var(--cyan);">' +
+              escapeHtml(activeSyncProg.current_title ? ('Syncing: ' + activeSyncProg.current_title) : 'Syncing cloud recordings…') +
+            '</span><span class="mono">' + (tot > 0 ? (cur + '/' + tot + ' (' + pct + '%)') : '…') + '</span></div>' +
+            '<div class="acct-progress-track"><div class="acct-progress-fill syncing" style="width:' + Math.max(6, pct) + '%;"></div></div>';
+          main.appendChild(pWrap);
+        } else if (cloudCnt > 0 || vaultCnt > 0) {
+          const denom = Math.max(cloudCnt, vaultCnt, 1);
+          const pct = Math.min(100, Math.round((vaultCnt / denom) * 100));
+          pWrap.innerHTML =
+            '<div class="acct-progress-head"><span>' +
+              (vaultCnt >= cloudCnt && cloudCnt > 0 ? 'All cloud recordings archived in SHA-256 vault' : 'Vault sync coverage') +
+            '</span><span class="mono">' + pct + '%</span></div>' +
+            '<div class="acct-progress-track"><div class="acct-progress-fill" style="width:' + pct + '%;"></div></div>';
+          main.appendChild(pWrap);
+        }
 
         if (Array.isArray(acct.labels) && acct.labels.length) {
           const labelsDiv = document.createElement('div');
@@ -2772,7 +2943,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         const syncBtn = document.createElement('button');
         syncBtn.type = 'button';
         syncBtn.className = 'green sm';
-        syncBtn.textContent = 'Sync Now';
+        syncBtn.disabled = !!activeSyncJob;
+        syncBtn.textContent = isThisSyncing ? 'Syncing…' : 'Sync Now';
         syncBtn.onclick = () => triggerSyncNow(acct.alias);
         actions.appendChild(syncBtn);
 
@@ -2880,8 +3052,73 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         ? ('Active' + (hb.last_run_at ? ' · ' + formatTimestamp(hb.last_run_at) : ''))
         : 'Stopped';
 
-      // Global + Accounts Live Sync Progress Banner
+      // Live Ticking Watcher Countdown Bar
+      const cdWrap = document.getElementById('watcher-countdown-wrap');
+      watcherIntervalSec = Math.max(5, Number(w.poll_interval_seconds || 30));
+      if (running) {
+        const rem = typeof w.next_poll_in_seconds === 'number' ? w.next_poll_in_seconds : watcherIntervalSec;
+        watcherNextPollEpoch = Date.now() + (Math.max(0, rem) * 1000);
+        if (cdWrap) cdWrap.classList.add('visible');
+        updateWatcherCountdownTick();
+        if (!watcherCountdownTimer) {
+          watcherCountdownTimer = setInterval(updateWatcherCountdownTick, 1000);
+        }
+      } else {
+        watcherNextPollEpoch = null;
+        if (cdWrap) cdWrap.classList.remove('visible');
+        if (watcherCountdownTimer) {
+          clearInterval(watcherCountdownTimer);
+          watcherCountdownTimer = null;
+        }
+      }
+
+      // Active Auto-Sync Rules Strip
+      const rulesStrip = document.getElementById('watcher-rules-strip');
+      const rules = Array.isArray(data.rules) ? data.rules.filter((r) => r.enabled !== false) : [];
+      if (rulesStrip) {
+        if (rules.length) {
+          rulesStrip.style.display = 'flex';
+          rulesStrip.innerHTML = '<span class="muted" style="font-size:0.74rem; font-weight:700;">ACTIVE WATCH RULES:</span>' +
+            rules.map((r) => '<span class="rule-chip">' + escapeHtml(r.name || 'Auto-Sync') + ' (' + escapeHtml((r.event_types || []).join(', ')) + ' → ' + escapeHtml(r.action || 'sync') + ')</span>').join('');
+        } else {
+          rulesStrip.style.display = 'none';
+          rulesStrip.innerHTML = '';
+        }
+      }
+
+      // Structured Live Activity Timeline
+      const feedEl = document.getElementById('activity-feed-list');
+      const feed = Array.isArray(data.activity_feed) ? data.activity_feed : [];
+      if (feedEl) {
+        if (!feed.length) {
+          feedEl.innerHTML = '<div class="muted">No sync activity recorded yet in this session. Click "Sync All Accounts Now" or "Start Live Auto-Sync" above.</div>';
+        } else {
+          feedEl.innerHTML = feed.map((ev) => {
+            const tStr = ev.at ? new Date(ev.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+            const badgeCls = ev.status === 'error' ? 'error' : (ev.status === 'new' ? 'new' : (ev.status === 'ok' || ev.status === 'live' ? 'ok' : ''));
+            const badgeTxt = ev.kind === 'download' ? '↓ NEW' : (ev.kind === 'poll' ? 'POLL' : (ev.kind === 'heartbeat' ? 'HEALTH' : (ev.kind === 'watcher' ? 'WATCHER' : (ev.kind === 'error' ? 'ERROR' : 'SYNC'))));
+            return (
+              '<div class="activity-row">' +
+                '<span class="activity-time">' + escapeHtml(tStr) + '</span>' +
+                '<span class="activity-badge ' + badgeCls + '">' + badgeTxt + '</span>' +
+                '<div class="activity-body">' +
+                  '<div class="activity-title">' + escapeHtml(ev.title || '') + (ev.account ? (' <span class="muted" style="font-weight:400;">· ' + escapeHtml(ev.account) + '</span>') : '') + '</div>' +
+                  (ev.detail ? '<div class="activity-detail">' + escapeHtml(ev.detail) + '</div>' : '') +
+                '</div>' +
+              '</div>'
+            );
+          }).join('');
+        }
+      }
+
+      // Global + Accounts Compact Live Sync Strip
       const job = data.sync_job;
+      const syncAllBtn = document.getElementById('sync-all-btn');
+      if (syncAllBtn) {
+        const isJobRun = !!(job && job.status === 'running');
+        syncAllBtn.disabled = isJobRun;
+        syncAllBtn.textContent = isJobRun ? 'Syncing All…' : 'Sync All Accounts Now';
+      }
       const jobLoader = document.getElementById('sync-job-loader');
       const jobText = document.getElementById('sync-job-text');
       const banner = document.getElementById('global-sync-banner');
@@ -2893,6 +3130,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       const bErr = document.getElementById('global-sync-err');
       const bBar = document.getElementById('global-sync-bar');
       const bLog = document.getElementById('global-sync-log');
+      const bLogBtn = document.getElementById('global-sync-log-toggle');
       const bDismiss = document.getElementById('global-sync-dismiss');
       const bMoku = document.getElementById('global-sync-mokugyo');
 
@@ -2943,9 +3181,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
         if (bLog) {
           const logs = Array.isArray(prog.recent_log) ? prog.recent_log : [];
-          if (logs.length) {
+          if (bLogBtn) {
+            bLogBtn.style.display = logs.length ? 'inline-flex' : 'none';
+            bLogBtn.textContent = syncLogExpanded ? 'Hide Log ▴' : ('Live Log (' + logs.length + ') ▾');
+          }
+          if (logs.length && syncLogExpanded) {
             bLog.style.display = 'block';
-            bLog.textContent = logs.slice(-12).join('\n');
+            bLog.textContent = logs.slice(-20).join('\n');
             bLog.scrollTop = bLog.scrollHeight;
           } else {
             bLog.style.display = 'none';
@@ -2980,6 +3222,11 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           clearInterval(syncPollTimer);
           syncPollTimer = null;
         }
+      }
+
+      // Re-render Connected Accounts cards with fresh watcher/sync/heartbeat state
+      if (lastAccountsData) {
+        renderAccounts(lastAccountsData);
       }
 
       // Vault-only sources list
@@ -3058,7 +3305,44 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    function updateWatcherCountdownTick() {
+      if (!watcherNextPollEpoch) return;
+      const remMs = Math.max(0, watcherNextPollEpoch - Date.now());
+      const remSec = Math.ceil(remMs / 1000);
+      const lbl = document.getElementById('watcher-countdown-label');
+      const bar = document.getElementById('watcher-countdown-bar');
+      if (lbl) {
+        lbl.textContent = remSec > 0
+          ? ('Live Auto-Sync Active — Next cloud check in ' + remSec + 's')
+          : 'Live Auto-Sync Active — Checking Google Recorder now…';
+      }
+      if (bar) {
+        const pct = Math.min(100, Math.max(4, Math.round((remSec / Math.max(1, watcherIntervalSec)) * 100)));
+        bar.style.width = pct + '%';
+      }
+      if (remSec <= 0) {
+        watcherNextPollEpoch = Date.now() + (watcherIntervalSec * 1000);
+        refreshWatcherOverview();
+      }
+    }
+
+    function toggleSyncLogDrawer() {
+      syncLogExpanded = !syncLogExpanded;
+      if (lastWatcherData) renderWatcherOverview(lastWatcherData);
+    }
+
+    function dismissSyncBanner() {
+      if (lastWatcherData && lastWatcherData.sync_job && lastWatcherData.sync_job.job_id) {
+        dismissedSyncJobId = lastWatcherData.sync_job.job_id;
+      }
+      syncLogExpanded = false;
+      const banner = document.getElementById('global-sync-banner');
+      if (banner) banner.classList.remove('visible');
+    }
+
     async function triggerWatcherPollOnce() {
+      const btn = document.getElementById('watcher-check-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
       showWatcherToast('Checking connected accounts for new recordings…', false);
       try {
         const resp = await fetch('/api/v1/watcher', {
@@ -3076,19 +3360,14 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         showWatcherToast(data.message || 'Poll complete.', false);
       } catch (err) {
         showWatcherToast('Poll failed: ' + err, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Check Now'; }
       }
-    }
-
-    function dismissSyncBanner() {
-      if (lastWatcherData && lastWatcherData.sync_job && lastWatcherData.sync_job.job_id) {
-        dismissedSyncJobId = lastWatcherData.sync_job.job_id;
-      }
-      const banner = document.getElementById('global-sync-banner');
-      if (banner) banner.classList.remove('visible');
     }
 
     async function triggerSyncNow(accountAlias) {
       dismissedSyncJobId = null;
+      syncLogExpanded = true;
       lastSyncDownloadedCount = 0;
       const profile = document.getElementById('sync-profile')?.value || 'balanced';
       const banner = document.getElementById('global-sync-banner');
@@ -3117,6 +3396,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     async function runHeartbeatCheck() {
+      const btn = document.getElementById('heartbeat-check-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Checking Heartbeat…'; }
       showWatcherToast('Checking account session health…', false);
       try {
         const resp = await fetch('/api/v1/heartbeat', {
@@ -3129,11 +3410,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
           showWatcherToast(data.error || 'Heartbeat failed.', true);
           return;
         }
-        refreshWatcherOverview();
-        refreshAccounts();
+        await refreshWatcherOverview();
+        await refreshAccounts(true);
         showWatcherToast('Heartbeat check complete (' + (data.status || 'ok') + ').', false);
       } catch (err) {
         showWatcherToast('Heartbeat failed: ' + err, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Run Session Heartbeat Check'; }
       }
     }
 

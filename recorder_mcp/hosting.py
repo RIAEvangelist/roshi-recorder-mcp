@@ -484,6 +484,8 @@ class HostingManager:
         self._watcher: Any = None
         self._sync_job: dict[str, Any] | None = None
         self._sync_job_lock = threading.Lock()
+        self._activity_feed: list[dict[str, Any]] = []
+        self._activity_lock = threading.Lock()
 
     def wait_for_rebind(self, timeout: float = 3.0) -> bool:
         """Wait until any in-flight background bind-host switch completes."""
@@ -824,6 +826,32 @@ class HostingManager:
             raise LookupError("Clip not found.")
         return cp, self._audio_mime_for_path(cp)
 
+    def _record_activity(
+        self,
+        kind: str,
+        title: str,
+        *,
+        account: str = "",
+        detail: str = "",
+        status: str = "ok",
+    ) -> None:
+        entry = {
+            "at": _utc_now_iso(),
+            "kind": kind,
+            "account": account,
+            "title": _sanitize_error_text(title),
+            "detail": _sanitize_error_text(detail),
+            "status": status,
+        }
+        with self._activity_lock:
+            self._activity_feed.append(entry)
+            if len(self._activity_feed) > 80:
+                self._activity_feed = self._activity_feed[-80:]
+
+    def _get_activity_feed(self, limit: int = 40) -> list[dict[str, Any]]:
+        with self._activity_lock:
+            return list(reversed(self._activity_feed[-limit:]))
+
     def _get_sync_job_snapshot(self) -> dict[str, Any] | None:
         with self._sync_job_lock:
             return dict(self._sync_job) if self._sync_job is not None else None
@@ -834,8 +862,29 @@ class HostingManager:
         watcher = self._ensure_watcher()
         wst = watcher.status()
         rules = watcher.list_rules()
+        hb = self.heartbeat_status()
+        hb_accounts = hb.get("accounts") if isinstance(hb.get("accounts"), dict) else {}
         account_counts = self._vault_account_counts(vault)
         count_map = {c["account"].lower(): c for c in account_counts}
+        sync_snap = self._get_sync_job_snapshot()
+        sync_running = bool(sync_snap and sync_snap.get("status") == "running")
+        sync_acct = str((sync_snap or {}).get("progress", {}).get("account") or (sync_snap or {}).get("account") or "").lower()
+
+        # Compute live countdown to next watcher poll when running
+        next_poll_in: float | None = None
+        if wst.get("running"):
+            interval = float(wst.get("poll_interval_seconds") or 30.0)
+            last_p = str(wst.get("last_poll_at") or "").strip()
+            if last_p:
+                try:
+                    dt_last = _dt.datetime.fromisoformat(last_p.replace("Z", "+00:00"))
+                    elapsed = (_dt.datetime.now(_dt.timezone.utc) - dt_last).total_seconds()
+                    next_poll_in = max(0.0, round(interval - elapsed, 1))
+                except Exception:
+                    next_poll_in = interval
+            else:
+                next_poll_in = interval
+        wst["next_poll_in_seconds"] = next_poll_in
 
         connected: list[dict[str, Any]] = []
         connected_keys: set[str] = set()
@@ -859,10 +908,21 @@ class HostingManager:
                 and r.get("action") in ("sync", "transcribe")
                 for r in rules
             )
+            hb_info = hb_accounts.get(safe["alias"]) if isinstance(hb_accounts, dict) else None
             safe["vault_recording_count"] = matched_count
             safe["auto_sync_configured"] = bool(safe.get("has_cookies"))
             safe["auto_sync_live"] = bool(wst.get("running") and safe.get("has_cookies") and (has_matching_rule or not rules))
             safe["tracked_remote_count"] = int(wst.get("tracked_accounts", {}).get(safe["alias"], 0))
+            safe["is_syncing"] = bool(sync_running and (sync_acct in ("all", alias_low)))
+            safe["session_health"] = (
+                {
+                    "status": str(hb_info.get("status") or "healthy"),
+                    "checked_at": str(hb_info.get("checked_at") or ""),
+                    "reauth_required": bool(hb_info.get("reauth_required")),
+                }
+                if isinstance(hb_info, dict)
+                else {"status": "ready" if safe.get("has_cookies") else "unauthenticated", "checked_at": safe.get("last_verified_at", ""), "reauth_required": False}
+            )
             connected.append(safe)
 
         vault_only = [
@@ -873,10 +933,11 @@ class HostingManager:
             "status": "ok",
             "watcher": wst,
             "rules": rules,
-            "heartbeat": self.heartbeat_status(),
+            "heartbeat": hb,
             "connected_accounts": connected,
             "vault_only_accounts": vault_only,
-            "sync_job": self._get_sync_job_snapshot(),
+            "sync_job": sync_snap,
+            "activity_feed": self._get_activity_feed(40),
             "privacy": {
                 "locked": bool(self._policy().locked),
                 "redaction_enabled": bool(getattr(self._policy(), "redaction_enabled", False)),
@@ -908,12 +969,25 @@ class HostingManager:
                         enabled=True,
                     )
             watcher.start(poll_interval_seconds=interval, account=acct)
+            self._record_activity(
+                "watcher",
+                "Live Auto-Sync started",
+                account=acct or "all accounts",
+                detail=f"Polling every {int(max(5, interval))}s for new or updated recordings",
+                status="live",
+            )
             res = self.watcher_overview_payload()
             res["message"] = f"Live auto-sync watcher started (polling every {int(max(5, interval))}s)."
             return res
 
         if action == "stop":
             watcher.stop()
+            self._record_activity(
+                "watcher",
+                "Live Auto-Sync paused",
+                detail="Background polling stopped; manual Sync Now remains available",
+                status="info",
+            )
             res = self.watcher_overview_payload()
             res["message"] = "Live auto-sync watcher stopped."
             return res
@@ -922,11 +996,19 @@ class HostingManager:
             acct = str(body.get("account") or "").strip() or None
             dry = bool(body.get("dry_run", False))
             run_res = watcher.run_once(account=acct, dry_run=dry, seed_if_empty=False)
+            ev_c = int(run_res.get("event_count", 0))
+            tr_c = int(run_res.get("triggered_count", 0))
+            self._record_activity(
+                "poll",
+                f"Cloud check complete ({ev_c} change(s), {tr_c} action(s))",
+                account=acct or "all accounts",
+                detail="No new recordings detected" if ev_c == 0 else f"Detected {ev_c} change(s) and triggered {tr_c} sync action(s)",
+                status="ok",
+            )
             res = self.watcher_overview_payload()
             res["run_result"] = run_res
             res["message"] = (
-                f"Poll complete: {run_res.get('event_count', 0)} event(s), "
-                f"{run_res.get('triggered_count', 0)} action(s) triggered."
+                f"Poll complete: {ev_c} event(s), {tr_c} action(s) triggered."
             )
             return res
 
@@ -1002,6 +1084,15 @@ class HostingManager:
                         logs = list(prog.get("recent_log") or [])
                         logs.append(f"[{now_hms}] {_sanitize_error_text(str(ev['log_line']))}")
                         prog["recent_log"] = logs[-40:]
+                        act = str(ev.get("current_action") or "")
+                        if act in ("downloaded", "error") or str(ev.get("stage") or "") == "listing":
+                            self._record_activity(
+                                "download" if act == "downloaded" else ("error" if act == "error" else "sync"),
+                                str(ev.get("current_title") or ev.get("log_line")),
+                                account=str(ev.get("account_email") or ev.get("account") or ""),
+                                detail=str(ev.get("log_line")),
+                                status="error" if act == "error" else ("new" if act == "downloaded" else "info"),
+                            )
                     acct_label = prog["account_email"] or prog["account"] or "vault"
                     if tot > 0:
                         self._sync_job["message"] = (
@@ -1063,6 +1154,13 @@ class HostingManager:
                                 f"Sync complete ({tot_cloud} checked): {dl} new downloaded, {upd} already in vault"
                                 + (f", {errs} error(s)." if errs else ".")
                             )
+                            self._record_activity(
+                                "sync",
+                                f"Sync complete ({dl} new, {upd} in vault)",
+                                account=acct or "all accounts",
+                                detail=self._sync_job["message"],
+                                status="error" if errs else "ok",
+                            )
                 except Exception as exc:
                     safe_err = _sanitize_error_text(str(exc)) or "Sync failed"
                     with self._sync_job_lock:
@@ -1072,6 +1170,13 @@ class HostingManager:
                             self._sync_job["error"] = safe_err
                             self._sync_job.setdefault("progress", {})["stage"] = "failed"
                             self._sync_job["message"] = f"Sync failed: {safe_err}"
+                    self._record_activity(
+                        "error",
+                        "Vault sync failed",
+                        account=acct or "all accounts",
+                        detail=safe_err,
+                        status="error",
+                    )
 
             threading.Thread(target=_sync_worker, daemon=True, name=f"{SERVICE_ID}-sync").start()
             res = self.watcher_overview_payload()
@@ -2280,9 +2385,19 @@ class HostingManager:
     def run_heartbeat_once(
         self, *, account: str | None = None, allow_headless_refresh: bool = True
     ) -> dict[str, Any]:
-        return self._ensure_heartbeat().run_once(
+        res = self._ensure_heartbeat().run_once(
             account=account, allow_headless_refresh=allow_headless_refresh
         )
+        accts = res.get("accounts") if isinstance(res.get("accounts"), dict) else {}
+        healthy = sum(1 for v in accts.values() if isinstance(v, dict) and v.get("status") == "healthy")
+        self._record_activity(
+            "heartbeat",
+            f"Session Heartbeat: {healthy}/{len(accts)} account(s) healthy",
+            account=account or "all accounts",
+            detail=f"Status: {res.get('status', 'ok')}",
+            status="ok" if healthy == len(accts) else "error",
+        )
+        return res
 
     def stop_server(self) -> dict[str, Any]:
         self._stop_heartbeat()
