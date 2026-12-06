@@ -1197,6 +1197,10 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     .court-line:hover { background: rgba(56,189,248,0.07); }
     .court-line.playing { background: rgba(56,189,248,0.16); }
+    .court-inline-editor {
+      margin: 6px 6px 10px 42px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
     .court-ln {
       color: var(--muted);
       text-align: right;
@@ -3215,6 +3219,66 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    function buildInlineTurnEditor(t, idx, extraClass) {
+      const ed = document.createElement('div');
+      ed.className = 'turn-editor' + (extraClass ? (' ' + extraClass) : '');
+
+      const spRow = document.createElement('div');
+      spRow.className = 'row';
+      const spLbl = document.createElement('label');
+      spLbl.className = 'muted';
+      spLbl.style.fontSize = '0.76rem';
+      spLbl.textContent = 'Speaker:';
+      const spInp = document.createElement('input');
+      spInp.type = 'text';
+      spInp.id = 'edit-turn-speaker-' + idx;
+      spInp.value = t.speaker || '';
+      spInp.style.minWidth = '200px';
+      spRow.appendChild(spLbl);
+      spRow.appendChild(spInp);
+      const hint = document.createElement('span');
+      hint.className = 'muted';
+      hint.style.fontSize = '0.72rem';
+      hint.style.marginLeft = 'auto';
+      hint.textContent = 'Ctrl+Enter to save · Esc to cancel';
+      spRow.appendChild(hint);
+      ed.appendChild(spRow);
+
+      const ta = document.createElement('textarea');
+      ta.id = 'edit-turn-text-' + idx;
+      ta.value = t.text || '';
+      ta.onkeydown = (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+          ev.preventDefault();
+          saveSingleTurnEdit(idx);
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          editingTurnIndex = null;
+          renderTranscriptBody();
+        }
+      };
+      ed.appendChild(ta);
+
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      actions.style.justifyContent = 'flex-end';
+      const cancelB = document.createElement('button');
+      cancelB.type = 'button';
+      cancelB.className = 'ghost sm';
+      cancelB.textContent = 'Cancel';
+      cancelB.onclick = () => { editingTurnIndex = null; renderTranscriptBody(); };
+      const saveB = document.createElement('button');
+      saveB.type = 'button';
+      saveB.className = 'primary sm';
+      saveB.textContent = 'Save & Sync All Versions';
+      saveB.onclick = () => saveSingleTurnEdit(idx);
+      actions.appendChild(cancelB);
+      actions.appendChild(saveB);
+      ed.appendChild(actions);
+      setTimeout(() => ta.focus(), 10);
+      return ed;
+    }
+
     function renderDiarizationView(body, studio) {
       body.innerHTML = '';
       const speakers = studio.speakers || [];
@@ -3270,47 +3334,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         card.appendChild(head);
 
         if (editingTurnIndex === idx) {
-          const ed = document.createElement('div');
-          ed.className = 'turn-editor';
-
-          const spRow = document.createElement('div');
-          spRow.className = 'row';
-          const spLbl = document.createElement('label');
-          spLbl.className = 'muted';
-          spLbl.style.fontSize = '0.76rem';
-          spLbl.textContent = 'Speaker:';
-          const spInp = document.createElement('input');
-          spInp.type = 'text';
-          spInp.id = 'edit-turn-speaker-' + idx;
-          spInp.value = t.speaker || '';
-          spInp.style.minWidth = '200px';
-          spRow.appendChild(spLbl);
-          spRow.appendChild(spInp);
-          ed.appendChild(spRow);
-
-          const ta = document.createElement('textarea');
-          ta.id = 'edit-turn-text-' + idx;
-          ta.value = t.text || '';
-          ed.appendChild(ta);
-
-          const actions = document.createElement('div');
-          actions.className = 'row';
-          actions.style.justifyContent = 'flex-end';
-          const cancelB = document.createElement('button');
-          cancelB.type = 'button';
-          cancelB.className = 'ghost sm';
-          cancelB.textContent = 'Cancel';
-          cancelB.onclick = () => { editingTurnIndex = null; renderTranscriptBody(); };
-          const saveB = document.createElement('button');
-          saveB.type = 'button';
-          saveB.className = 'primary sm';
-          saveB.textContent = 'Save & Sync All Versions';
-          saveB.onclick = () => saveSingleTurnEdit(idx);
-          actions.appendChild(cancelB);
-          actions.appendChild(saveB);
-          ed.appendChild(actions);
-          card.appendChild(ed);
-          setTimeout(() => ta.focus(), 10);
+          card.appendChild(buildInlineTurnEditor(t, idx, ''));
         } else {
           const textDiv = document.createElement('div');
           textDiv.className = 'turn-text selectable-turn';
@@ -3331,13 +3355,14 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       banner.className = 'court-banner';
       banner.innerHTML =
         '<strong>UNCERTIFIED AUTOMATED TRANSCRIPT — COURT-REPORTER 25-LINE FORMAT</strong> · ' +
-        'Click any line timestamp to play, highlight any text to play that exact audio span, or click <em>Edit</em> to correct a turn and re-sync all formats (including linked Court PDF/DOCX).';
+        'Click any line timestamp to play, highlight any text to play that exact audio span, or click <em>Edit</em> (or double-click any line) to edit right inline and sync all formats (including linked Court PDF/DOCX).';
       body.appendChild(banner);
 
       const pages = (studio.court && Array.isArray(studio.court.pages)) ? studio.court.pages : [];
       const totalPages = pages.length || 1;
       const recTitle = (studio.recording && studio.recording.title) || 'RECORDING';
       const turns = studio.turns || [];
+      let renderedInlineEditorForTurn = false;
 
       pages.forEach((pg) => {
         const sheet = document.createElement('div');
@@ -3354,6 +3379,13 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         (pg.lines || []).forEach((ln) => {
           const tIdx = ln.turn_index;
           const turn = (tIdx !== null && tIdx !== undefined) ? turns[tIdx] : null;
+          const isEditingThisTurn = (turn !== null && editingTurnIndex === tIdx);
+
+          // While editing a multi-line turn inline in Court view, collapse its continuation lines into the single inline editor
+          if (isEditingThisTurn && renderedInlineEditorForTurn) {
+            return;
+          }
+
           const row = document.createElement('div');
           row.className = 'court-line';
           if (tIdx !== null && tIdx !== undefined) {
@@ -3374,13 +3406,29 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
             txt.dataset.startMs = String(ln.start_ms || 0);
             txt.dataset.endMs = String(ln.end_ms || 0);
             txt.dataset.courtLine = '1';
+            txt.ondblclick = () => {
+              editingTurnIndex = tIdx;
+              renderTranscriptBody();
+            };
           }
-          txt.textContent = ln.text || '';
+          txt.textContent = isEditingThisTurn
+            ? ('Editing ' + (turn.speaker || 'Speaker 1') + ' (' + fmtTime((turn.start_ms || 0) / 1000) + ' – ' + fmtTime((turn.end_ms || 0) / 1000) + ')')
+            : (ln.text || '');
+          if (isEditingThisTurn) {
+            txt.style.color = 'var(--gold)';
+            txt.style.fontWeight = '700';
+          }
           row.appendChild(txt);
 
           const acts = document.createElement('span');
           acts.className = 'court-line-actions';
-          if (turn && ln.is_first_line_of_turn) {
+          if (turn && (ln.is_first_line_of_turn || isEditingThisTurn)) {
+            if (turn.edited) {
+              const eb = document.createElement('span');
+              eb.className = 'edited-badge';
+              eb.textContent = 'Edited';
+              acts.appendChild(eb);
+            }
             const pBtn = document.createElement('button');
             pBtn.type = 'button';
             pBtn.className = 'ts-btn';
@@ -3391,20 +3439,20 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
             const eBtn = document.createElement('button');
             eBtn.type = 'button';
             eBtn.className = 'ghost xs';
-            eBtn.textContent = 'Edit';
+            eBtn.textContent = isEditingThisTurn ? 'Cancel' : 'Edit';
             eBtn.onclick = () => {
-              transcriptViewMode = 'diarization';
-              editingTurnIndex = tIdx;
-              document.getElementById('view-diarization-btn').classList.add('active');
-              document.getElementById('view-court-btn').classList.remove('active');
+              editingTurnIndex = isEditingThisTurn ? null : tIdx;
               renderTranscriptBody();
-              const targetCard = body.querySelector('[data-turn-idx="' + tIdx + '"]');
-              if (targetCard) targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
             };
             acts.appendChild(eBtn);
           }
           row.appendChild(acts);
           linesWrap.appendChild(row);
+
+          if (isEditingThisTurn && !renderedInlineEditorForTurn) {
+            renderedInlineEditorForTurn = true;
+            linesWrap.appendChild(buildInlineTurnEditor(turn, tIdx, 'court-inline-editor'));
+          }
         });
 
         sheet.appendChild(linesWrap);
