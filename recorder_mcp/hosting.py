@@ -3309,8 +3309,25 @@ def start_detached_hosting_process(
     if live is not None:
         return live
 
-    cmd = [sys.executable, "-m", "recorder_mcp.cli", "hosting", "serve", "--port", str(target_port)]
+    _launch_py = sys.executable
+    _brand_env: dict[str, str] = {}
+    try:
+        from .process_identity import ensure_branded_launcher as _ebl
+        _vd = Path(sys.executable).resolve().parent.parent
+        if not (_vd / "pyvenv.cfg").exists():
+            _cand = Path.home() / ".cache" / "roshi-recorder-mcp" / "venv"
+            if (_cand / "pyvenv.cfg").exists():
+                _vd = _cand
+        _logo = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
+        _bexe, _benv = _ebl(plugin_id="roshi-recorder-mcp", display_name="Roshi's Recorder MCP", venv_dir=_vd, logo_png_path=_logo if _logo.exists() else None)
+        if _bexe.exists():
+            _launch_py = str(_bexe)
+            _brand_env.update(_benv)
+    except Exception:
+        pass
+    cmd = [_launch_py, "-m", "recorder_mcp.cli", "hosting", "serve", "--port", str(target_port)]
     env = os.environ.copy()
+    env.update(_brand_env)
     env["ROSHI_RECORDER_STATE_DIR"] = str(sdir)
     pkg_parent = str(Path(__file__).resolve().parent.parent)
     existing_pp = env.get("PYTHONPATH", "")
