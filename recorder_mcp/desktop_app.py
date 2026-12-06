@@ -253,13 +253,14 @@ def _normalize_match_key(value: str) -> str:
 
 
 def _candidate_match_keys(app_name: str, short_name: str, canonical_hostname: str) -> list[str]:
+    # Never include bare generic service words like "recorder" / "chat" / "messages" —
+    # those collide with first-party Chrome PWAs (e.g. Google's Recorder.lnk for recorder.google.com).
     raw = [
         app_name,
         short_name,
         f"{app_name} MCP",
         f"{short_name} MCP",
         canonical_hostname,
-        canonical_hostname.split(".")[1] if canonical_hostname.count(".") >= 2 else "",
     ]
     keys: list[str] = []
     for item in raw:

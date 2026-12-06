@@ -269,6 +269,22 @@ class TestAuthAndSecurity(unittest.TestCase):
                 self.assertTrue(hb2["sliding_cookies_persisted"])
                 self.assertEqual(len(store.load_cookies_list(prof)), 4)
 
+    def test_desktop_app_never_matches_google_recorder_pwa(self) -> None:
+        from recorder_mcp.desktop_app import (
+            APP_NAME,
+            CANONICAL_HOSTNAME,
+            SHORT_NAME,
+            _candidate_match_keys,
+            _name_matches,
+        )
+
+        keys = _candidate_match_keys(APP_NAME, SHORT_NAME, CANONICAL_HOSTNAME)
+        self.assertFalse(_name_matches("Recorder", keys))
+        self.assertFalse(_name_matches("Google Recorder", keys))
+        self.assertTrue(_name_matches("Roshi Recorder", keys))
+        self.assertTrue(_name_matches("Roshi's Recorder", keys))
+        self.assertTrue(_name_matches("roshi.recorder.local", keys))
+
     def test_multi_account_labels_env_default_and_safe_removal(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
