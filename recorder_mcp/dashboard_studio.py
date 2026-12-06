@@ -808,6 +808,15 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
+      cursor: pointer;
+      user-select: none;
+      margin: -6px -8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      transition: background 0.14s ease;
+    }
+    .gist-head:hover {
+      background: rgba(56, 189, 248, 0.07);
     }
     .gist-head-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .gist-title { font-size: 0.86rem; font-weight: 700; color: var(--gold); letter-spacing: 0.02em; }
@@ -1857,18 +1866,18 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
             <!-- Concise Gist, Sentiment, Vibe & Safety/Forensics Summary Card -->
             <div id="studio-gist-card" class="gist-card" style="display:none;">
-              <div class="gist-head">
+              <div id="gist-head-row" class="gist-head" role="button" tabindex="0" aria-expanded="false" title="Click anywhere on this row to expand or hide the summary" onclick="toggleGistCard()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleGistCard();}">
                 <div class="gist-head-left">
                   <span class="gist-title">✦ Gist, Vibe &amp; Forensics Summary</span>
                   <span id="gist-sentiment-pill" class="sentiment-pill">Calm / Neutral</span>
                   <span id="gist-engine-pill" class="engine-pill">Local Analyzer</span>
                 </div>
                 <div class="row" style="gap:6px;">
-                  <button type="button" id="gist-refresh-btn" class="cyan xs" onclick="refreshStudioAnalysis(true)" title="Re-run analysis (automatically uses a running local LLM from Roshi Model Manager if loaded)">✦ Refresh / LLM Analyze</button>
-                  <button type="button" id="gist-toggle-btn" class="ghost xs" onclick="toggleGistCard()">Hide ▴</button>
+                  <button type="button" id="gist-refresh-btn" class="cyan xs" onclick="event.stopPropagation(); refreshStudioAnalysis(true)" title="Re-run analysis (automatically uses a running local LLM from Roshi Model Manager if loaded)">✦ Refresh / LLM Analyze</button>
+                  <button type="button" id="gist-toggle-btn" class="ghost xs" onclick="event.stopPropagation(); toggleGistCard()">Show ▾</button>
                 </div>
               </div>
-              <div id="gist-body" class="gist-body"></div>
+              <div id="gist-body" class="gist-body collapsed"></div>
             </div>
 
             <!-- Transcript View Switcher + Edit Tools -->
@@ -2276,7 +2285,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     let activeTranscriptionId = null;
     let transcribePollTimer = null;
     let batchAnalyzePollTimer = null;
-    let gistCollapsed = (() => { try { return localStorage.getItem('roshi_recorder_gist_collapsed') === '1'; } catch { return false; } })();
+    let gistCollapsed = true;
     let showStudioAddTagForm = false;
     let transcriptViewMode = 'diarization'; // 'diarization' | 'court'
     let editingTurnIndex = null;
@@ -3038,11 +3047,12 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function toggleGistCard() {
       gistCollapsed = !gistCollapsed;
-      try { localStorage.setItem('roshi_recorder_gist_collapsed', gistCollapsed ? '1' : '0'); } catch {}
       const body = document.getElementById('gist-body');
       const btn = document.getElementById('gist-toggle-btn');
+      const head = document.getElementById('gist-head-row');
       if (body) body.classList.toggle('collapsed', gistCollapsed);
       if (btn) btn.textContent = gistCollapsed ? 'Show ▾' : 'Hide ▴';
+      if (head) head.setAttribute('aria-expanded', gistCollapsed ? 'false' : 'true');
     }
 
     function sentimentCssClass(sent) {
@@ -3074,6 +3084,8 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         engPill.textContent = an.engine || 'Local Fast Forensic Analyzer';
       }
       if (togBtn) togBtn.textContent = gistCollapsed ? 'Show ▾' : 'Hide ▴';
+      const head = document.getElementById('gist-head-row');
+      if (head) head.setAttribute('aria-expanded', gistCollapsed ? 'false' : 'true');
       body.classList.toggle('collapsed', gistCollapsed);
       body.innerHTML = '';
 
