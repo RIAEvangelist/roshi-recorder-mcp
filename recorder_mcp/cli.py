@@ -200,6 +200,23 @@ def build_parser() -> argparse.ArgumentParser:
     h_sub.add_parser("disable-intranet", help="Return to strict Local-Only hosting mode.")
     h_sub.add_parser("rotate-token", help="Generate a new Intranet Bearer token (never prints raw token).")
 
+    p_hopen = h_sub.add_parser(
+        "open-dashboard",
+        help="Start the Sanctuary Dashboard if needed and open it as a native chromeless desktop app window.",
+    )
+    p_hopen.add_argument("--port", type=int, default=None, help="Override internal dashboard port (default 8786).")
+
+    p_hinst = h_sub.add_parser(
+        "install-app",
+        help="Install Roshi's Recorder as a local desktop app (Start Menu / Desktop shortcut).",
+    )
+    p_hinst.add_argument("--port", type=int, default=None, help="Override internal dashboard port (default 8786).")
+    p_hinst.add_argument(
+        "--no-desktop-shortcut",
+        action="store_true",
+        help="Skip creating a Desktop shortcut (Start Menu / Applications entry only).",
+    )
+
     p_hserve = h_sub.add_parser(
         "serve",
         help="Run the Sanctuary Status Dashboard (or Streamable HTTP MCP with --mcp-http) in the foreground.",
@@ -452,6 +469,23 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.host_cmd == "stop":
             _emit(hmod.stop_detached_hosting_process())
+            return 0
+        if args.host_cmd == "open-dashboard":
+            from . import desktop_app as dapp
+
+            _emit(dapp.open_dashboard_window(port=args.port, detached_server=True))
+            return 0
+        if args.host_cmd == "install-app":
+            from . import desktop_app as dapp
+
+            cfg = hmod.load_hosting_config()
+            target_port = int(cfg["port"] if args.port is None else args.port)
+            _emit(
+                dapp.install_local_desktop_app(
+                    port=target_port,
+                    create_desktop_shortcut=not args.no_desktop_shortcut,
+                )
+            )
             return 0
         if args.host_cmd == "serve":
             if args.intranet:
