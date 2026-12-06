@@ -1,6 +1,6 @@
 {
   "name": "roshi-recorder-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Manage, search, play, clip, sync, watch, and archive Google Recorder (recorder.google.com) recordings and local audio vaults with SHA-256 chain-of-custody, privacy policies, watch triggers, and local GPU transcription handoff.",
   "author": {
     "name": "RIAEvangelist (Roshi)",

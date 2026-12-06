@@ -652,7 +652,7 @@ class TestMCPToolSurface(unittest.TestCase):
     def test_all_28_mcp_tools_registered_and_safeguarded(self) -> None:
         from recorder_mcp import server as srv
 
-        self.assertEqual(recorder_mcp.__version__, "0.2.0")
+        self.assertEqual(recorder_mcp.__version__, "0.3.0")
         tools = list(srv.mcp._tool_manager._tools.keys())
         self.assertGreaterEqual(len(tools), 28)
         for expected in (
