@@ -39,6 +39,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -86,6 +88,93 @@ _COOKIE_SECRET_RE = re.compile(
 def _sanitize_error_text(msg: str) -> str:
     """Strip any accidental Google session cookie or SAPISIDHASH tokens from error strings."""
     return _COOKIE_SECRET_RE.sub("[REDACTED]", str(msg or "").strip())
+
+
+def _render_docx_preview_html(file_path: Path) -> str:
+    """Render a local .docx file into a clean, sanitized print-paper HTML preview using stdlib only."""
+    w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def _render_paragraph(p_el: ET.Element) -> str:
+        parts: list[str] = []
+        p_style = ""
+        ppr = p_el.find(f"{w_ns}pPr")
+        if ppr is not None:
+            ps = ppr.find(f"{w_ns}pStyle")
+            if ps is not None:
+                p_style = str(ps.attrib.get(f"{w_ns}val") or "")
+        for child in p_el:
+            if child.tag == f"{w_ns}r":
+                rpr = child.find(f"{w_ns}rPr")
+                is_bold = rpr is not None and rpr.find(f"{w_ns}b") is not None
+                is_italic = rpr is not None and rpr.find(f"{w_ns}i") is not None
+                for rc in child:
+                    if rc.tag == f"{w_ns}t" and rc.text:
+                        txt = _html.escape(rc.text)
+                        if is_bold:
+                            txt = f"<strong>{txt}</strong>"
+                        if is_italic:
+                            txt = f"<em>{txt}</em>"
+                        parts.append(txt)
+                    elif rc.tag == f"{w_ns}tab":
+                        parts.append("&emsp;&emsp;")
+                    elif rc.tag == f"{w_ns}br":
+                        if rc.attrib.get(f"{w_ns}type") == "page":
+                            parts.append('</p><hr class="page-break"><p>')
+                        else:
+                            parts.append("<br>")
+        inner = "".join(parts)
+        if not inner.strip():
+            return '<p class="blank">&nbsp;</p>'
+        if p_style.lower().startswith("heading"):
+            return f"<h2>{inner}</h2>"
+        return f"<p>{inner}</p>"
+
+    blocks: list[str] = []
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root = ET.fromstring(xml_bytes)
+        body = root.find(f"{w_ns}body")
+        if body is not None:
+            for el in body:
+                if el.tag == f"{w_ns}p":
+                    blocks.append(_render_paragraph(el))
+                elif el.tag == f"{w_ns}tbl":
+                    rows_html: list[str] = []
+                    for tr in el.findall(f"{w_ns}tr"):
+                        cells: list[str] = []
+                        for tc in tr.findall(f"{w_ns}tc"):
+                            cell_ps = [_render_paragraph(p) for p in tc.findall(f"{w_ns}p")]
+                            cells.append("<td>" + "".join(cell_ps) + "</td>")
+                        rows_html.append("<tr>" + "".join(cells) + "</tr>")
+                    blocks.append("<table>" + "".join(rows_html) + "</table>")
+    except Exception as exc:
+        blocks.append(f"<p>Could not render DOCX preview: {_html.escape(str(exc))}</p>")
+
+    title_esc = _html.escape(file_path.name)
+    body_html = "\n".join(blocks) or "<p>(Empty document)</p>"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title_esc}</title>
+<style>
+  html, body {{ margin: 0; padding: 0; background: #141923; color: #1a202c; font-family: "Courier New", Courier, monospace; }}
+  .paper {{
+    max-width: 820px; margin: 20px auto; padding: 38px 46px; background: #fcfbf7;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.45); border-radius: 6px; line-height: 1.55; font-size: 13.5px;
+    white-space: pre-wrap; word-break: break-word;
+  }}
+  .paper h2 {{ font-family: Georgia, serif; font-size: 16px; margin: 14px 0 8px; color: #0f172a; }}
+  .paper p {{ margin: 0 0 6px; }}
+  .paper p.blank {{ margin: 0 0 4px; line-height: 0.9; }}
+  .paper table {{ width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12.5px; }}
+  .paper td {{ border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; }}
+  .paper hr.page-break {{ border: 0; border-top: 2px dashed #94a3b8; margin: 22px 0; }}
+</style>
+</head>
+<body><article class="paper">{body_html}</article></body>
+</html>"""
 
 
 def _safe_account_entry(prof_or_dict: Any) -> dict[str, Any]:
@@ -1243,6 +1332,22 @@ class HostingManager:
             apply=apply_flag,
             provided_plan=provided_plan,
             re_render_job=re_render,
+        )
+
+    def answer_vault_question(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from .transcript_editor import answer_verification_question
+
+        return answer_verification_question(
+            self._vault(),
+            self._policy(),
+            recording_id,
+            question_id=str(body.get("question_id") or ""),
+            kind=str(body.get("kind") or ""),
+            answer=str(body.get("answer") or ""),
+            target_speaker=str(body.get("target_speaker") or ""),
+            find_text=str(body.get("find_text") or ""),
+            dismiss=bool(body.get("dismiss", False)),
+            re_render_job=bool(body.get("re_render_linked", True)),
         )
 
     def reanalyze_vault_speakers(self, recording_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -2668,6 +2773,11 @@ class HostingManager:
                     except (LookupError, FileNotFoundError) as exc:
                         self._send_json({"status": "error", "error": str(exc)}, status=404)
                         return
+                    preview_mode = (qs.get("preview") or [""])[0].strip().lower()
+                    if preview_mode == "html" and ep.suffix.lower() == ".docx":
+                        html_doc = _render_docx_preview_html(ep)
+                        self._send_bytes(200, "text/html; charset=utf-8", html_doc.encode("utf-8"))
+                        return
                     dl = (qs.get("download") or ["0"])[0] in ("1", "true", "yes")
                     safe_name = re.sub(r'[^A-Za-z0-9._ -]+', "_", fname)
                     disp = f'{"attachment" if dl else "inline"}; filename="{safe_name}"'
@@ -2900,6 +3010,7 @@ class HostingManager:
                     or path.endswith("/reanalyze-speakers")
                     or path.endswith("/reanalyze-audio")
                     or path.endswith("/ai-modify")
+                    or path.endswith("/answer-question")
                 ):
                     if not is_loopback_request(self.client_address[0], self.headers):
                         self._send_json(
@@ -2936,6 +3047,8 @@ class HostingManager:
                             res = mgr.reanalyze_vault_audio(rid, body)
                         elif action_suffix == "ai-modify":
                             res = mgr.ai_modify_vault_recording(rid, body)
+                        elif action_suffix == "answer-question":
+                            res = mgr.answer_vault_question(rid, body)
                         else:
                             res = mgr.start_transcribe_recording_job(rid, body)
                         self._send_json(res, status=200)
@@ -3141,6 +3254,27 @@ class HostingManager:
                 cfg = self.save_config(cfg)
 
             handler_cls = self._build_handler()
+            from .lan_share import wrap_handler_with_lan_share
+
+            def _lan_state(_h: Any) -> dict[str, Any]:
+                c = self.load_config()
+                mode_v = c.get("mode") if isinstance(c, dict) else getattr(c, "mode", "local_only")
+                req_v = c.get("require_auth", True) if isinstance(c, dict) else getattr(c, "require_auth", True)
+                tok_v = c.get("bearer_token", "") if isinstance(c, dict) else getattr(c, "bearer_token", "")
+                port_v = self._bound_port or (c.get("port") if isinstance(c, dict) else getattr(c, "port", target_port))
+                return {
+                    "intranet_enabled": str(mode_v or "local_only") == "intranet" or bind_host in ("0.0.0.0", "::"),
+                    "require_auth": bool(req_v),
+                    "bearer_token": str(tok_v or "").strip(),
+                    "port": int(port_v or target_port),
+                }
+
+            handler_cls = wrap_handler_with_lan_share(
+                handler_cls,
+                service_name=SERVICE_NAME,
+                local_hostname=LOCAL_HOSTNAME,
+                get_state_fn=_lan_state,
+            )
             httpd = _SanctuaryHTTPServer((bind_host, target_port), handler_cls)
             actual_port = int(httpd.server_address[1])
             self._server = httpd
