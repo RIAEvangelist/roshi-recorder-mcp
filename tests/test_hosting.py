@@ -1053,6 +1053,7 @@ def test_live_browser_cdp_detection_auth_apis_and_zero_flag_playwright(tmp_path:
     mock_pw_cm.__exit__.return_value = False
 
     with (
+        patch("recorder_mcp.twin_bridge_client.ensure_twin_bridge_session", return_value=None),
         patch.object(auth, "detect_installed_browsers", return_value=fake_browsers),
         patch.object(
             auth,
@@ -1086,6 +1087,7 @@ def test_live_browser_cdp_detection_auth_apis_and_zero_flag_playwright(tmp_path:
 
     mock_pw.chromium.launch_persistent_context.side_effect = _fake_launch
     with (
+        patch("recorder_mcp.twin_bridge_client.ensure_twin_bridge_session", return_value=None),
         patch.object(auth, "detect_installed_browsers", return_value=fake_browsers),
         patch("playwright.sync_api.sync_playwright", return_value=mock_pw_cm),
         patch.object(auth, "fetch_client_config", return_value={"email": "roshi@example.com"}),

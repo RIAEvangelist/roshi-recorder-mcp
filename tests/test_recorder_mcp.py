@@ -650,9 +650,13 @@ class TestVaultAudioSyncAndWatcher(unittest.TestCase):
 
 class TestMCPToolSurface(unittest.TestCase):
     def test_all_28_mcp_tools_registered_and_safeguarded(self) -> None:
+        import re as _re
         from recorder_mcp import server as srv
 
-        self.assertEqual(recorder_mcp.__version__, "0.3.0")
+        repo = Path(__file__).resolve().parent.parent
+        py_ver = _re.search(r'^version\s*=\s*"([^"]+)"', (repo / "pyproject.toml").read_text(encoding="utf-8"), _re.M)
+        self.assertIsNotNone(py_ver)
+        self.assertEqual(recorder_mcp.__version__, py_ver.group(1))
         tools = list(srv.mcp._tool_manager._tools.keys())
         self.assertGreaterEqual(len(tools), 28)
         for expected in (
