@@ -19,15 +19,17 @@
         <a href="workflows.html" aria-current="page">Watch &amp; Workflows</a>
         <a href="transcription.html">GPU Transcription</a>
         <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">28 Tools</a>
+        <a href="tools.html">30 Tools</a>
         <a href="cli.html">CLI &amp; Setup</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <h1>Field Notes, Evidence Collection &amp; Automation Workflows</h1>
-    <p class="lead">Real-world end-to-end recipes combining live cloud sync, remote-deletion protection, watch rules, and local GPU transcription.</p>
+    <span class="eyebrow">Watch Rules &amp; Live Auto-Sync &middot; v0.3.1</span>
+    <h1>Field Notes, Evidence Collection &amp; Live Auto-Sync Workflows</h1>
+    <p class="lead">Real-world end-to-end recipes combining live auto-sync (with ticking countdown, per-account sync bars, 1h/6h/12h/24h intervals, and bulk <code>resource_profile</code> caps), remote-deletion protection, watch rules, and local GPU transcription.</p>
 
     <h2>1. Field Recording → Remote Workstation Auto-Archive &amp; GPU Transcription</h2>
     <p>Record on your Pixel phone in the field. Your home or office GPU machine signed into the same Google account watches continuously, pulls down the <code>.m4a</code> with a SHA-256 hash, and generates a court-reporter transcript automatically:</p>
@@ -62,11 +64,11 @@
     <h2>4. Cross-Device Audio Ingestion (Non-Pixel Recordings)</h2>
     <p>Because <code>recorder.google.com</code> does not provide a web upload endpoint, bring audio from Zoom, iPhone, courtroom FTR, or Signal voice notes straight into the unified local vault:</p>
     <pre><code>1. import_local_recording(audio_path="C:/Audio/hearing.m4a", title="Hearing Audio", tags=["court", "exhibit"])
-2. transcribe_recording(recording_id="local-&lt;sha16&gt;", profile="court", roster=["Judge Smith", "Mr. Miller"])</code></pre>
+2. transcribe_recording(recording_id="local-&lt;sha16&gt;", profile="court", roster=["Judge Rivera", "Counsel Lee"])</code></pre>
   </main>
 
   <footer>
-    MIT License &middot; Roshi's Recorder MCP
+    v0.3.1 &middot; MIT License &middot; <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub</a> &middot; <a href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Glama</a> &middot; Part of the Roshi Local-First MCP Suite
   </footer>
   <script src="app.js"></script>
 </body>

@@ -19,13 +19,15 @@
         <a href="workflows.html">Watch &amp; Workflows</a>
         <a href="transcription.html">GPU Transcription</a>
         <a href="privacy.html" aria-current="page">Privacy &amp; Vault</a>
-        <a href="tools.html">28 Tools</a>
+        <a href="tools.html">30 Tools</a>
         <a href="cli.html">CLI &amp; Setup</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
   <main>
+    <span class="eyebrow">Privacy, Encryption &amp; Intranet Controls &middot; v0.3.1</span>
     <h1>Privacy Policy &amp; Evidentiary Integrity</h1>
     <p class="lead">Built for both private personal notes and sensitive evidentiary archives, with zero credential exposure and non-destructive local preservation.</p>
 
@@ -46,6 +48,14 @@
         <h3>CLI-Only Policy Lock</h3>
         <p>Run <code>.\recorder-tool.ps1 policy lock</code> so MCP tools can still add protections but cannot remove ignore entries or weaken redaction until unlocked from your terminal.</p>
       </article>
+      <article class="card">
+        <h3>Encrypted Domain-Scoped Cookies</h3>
+        <p>Session cookies are encrypted at rest via OS-native DPAPI/PBKDF2 under <code>~/.roshi-recorder-mcp/</code>, scoped strictly to Google Recorder domains, and never exposed in tool replies.</p>
+      </article>
+      <article class="card">
+        <h3>Local-Only &amp; Offline QR Intranet Access</h3>
+        <p>Defaults to strict <code>local_only</code> at <code>https://roshi.recorder.local/</code>. Opt-in Intranet (LAN) mode offers <strong>100% offline QR codes</strong>, HttpOnly cookie pairing, port-free mDNS (<code>&lt;machine&gt;.roshi.recorder.local</code> &amp; single-label <code>.local</code>), <code>/trust</code> LAN CA bootstrap, unknown-host 404, and open-port fallback.</p>
+      </article>
     </section>
 
     <div class="callout">
@@ -53,7 +63,7 @@
     </div>
   </main>
 
-  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <footer>v0.3.1 &middot; MIT License &middot; <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub</a> &middot; <a href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Glama</a> &middot; Part of the Roshi Local-First MCP Suite</footer>
   <script src="app.js"></script>
 </body>
 </html>

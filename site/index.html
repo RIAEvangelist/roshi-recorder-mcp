@@ -19,7 +19,7 @@
         <a href="workflows.html">Watch &amp; Workflows</a>
         <a href="transcription.html">GPU Transcription</a>
         <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">28 Tools</a>
+        <a href="tools.html">30 Tools</a>
         <a href="cli.html">CLI &amp; Setup</a>
         <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
@@ -30,20 +30,21 @@
     <section class="hero">
       <img class="hero-banner" src="assets/roshi-recorder-mcp-header.png" alt="Roshi's Recorder MCP Hero Banner">
       <div class="hero-body">
-        <span class="eyebrow">Open MCP 2.x Server &middot; Hermes &middot; Antigravity &middot; Claude &middot; Codex &middot; CLI</span>
-        <h1>Manage &amp; Automate Your Entire Google Recorder Library</h1>
+        <span class="eyebrow">v0.3.1 &middot; Open MCP 2.x Server &middot; Hermes &middot; Antigravity &middot; Claude &middot; Codex &middot; CLI</span>
+        <h1>Manage, Studio-Edit &amp; Automate Your Google Recorder Library</h1>
         <p class="lead">
-          Direct RPC access to <code>recorder.google.com</code> paired with a crash-safe, SHA-256 verified local SQLite FTS5 vault.
-          Search transcripts, play or clip exact spoken sections, watch for added or deleted recordings, and hand off audio to local GPU transcription.
+          Direct RPC access to <code>recorder.google.com</code> via <strong>TWiN's Bridge</strong> (zero-prompt priority) or live Chrome/Edge profiles,
+          paired with a crash-safe SHA-256 SQLite FTS5 vault and the full <strong>Vault &amp; Transcript Studio</strong> at <code>https://roshi.recorder.local/</code>.
+          Follow along on a DAW waveform, run inline Court-Reporter or AI Modify edits, infer speaker names &amp; roles from context, clip exact phrases, and hand off audio to local GPU transcription.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="cli.html">Install &amp; Setup</a>
-          <a class="btn" href="capabilities.html">Explore Capabilities</a>
-          <a class="btn" href="tools.html">All 28 MCP Tools</a>
+          <a class="btn" href="capabilities.html">Studio &amp; Capabilities</a>
+          <a class="btn" href="tools.html">All 30 MCP Tools</a>
           <a class="btn" href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub Repository &nearr;</a>
         </div>
         <div class="cta-row" style="margin-top: 0.75rem;" aria-label="Directories and Registries">
-          <a class="btn" href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI &nearr;</a>
+          <a class="btn" href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI (v0.3.1) &nearr;</a>
           <a class="btn" href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Official MCP Registry &nearr;</a>
           <a class="btn" href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Glama Directory &nearr;</a>
         </div>
@@ -51,7 +52,7 @@
     </section>
 
     <div class="callout">
-      <strong>100% Local-First Software:</strong> Installed and run locally on <strong>your own machine, device, or private server</strong> — never a cloud SaaS. All data, vaults, and credentials remain on hardware you control (defaults to <code>local_only</code>; optional Bearer-authenticated Intranet/LAN hosting is opt-in).
+      <strong>100% Local-First Software:</strong> Installed and run locally on <strong>your own machine, device, or private server</strong> — never a cloud SaaS. Served canonically at <code>https://roshi.recorder.local/</code> in strict <code>local_only</code> mode by default, with optional Bearer-authenticated Intranet (LAN) pairing via 100% offline QR codes, port-free mDNS, and <code>/trust</code> LAN CA bootstrap.
     </div>
       <div style="margin:18px auto 0;text-align:center;">
         <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noopener">
@@ -62,20 +63,20 @@
 
     <section class="grid" aria-label="Site guide">
       <a class="card" href="capabilities.html">
-        <h3>Core Capabilities &rarr;</h3>
-        <p>Direct backend RPCs, multi-account labels &amp; <code>ROSHI_ACCOUNT</code>/<code>AGY_ACCOUNT</code> switching, instant SQLite FTS5 + cloud search, phrase-jump playback, MP3/WAV clipping, and external audio import.</p>
+        <h3>Vault Studio &amp; Capabilities &rarr;</h3>
+        <p>TWiN's Bridge zero-prompt access, Hybrid Vault &amp; Transcript Studio (DAW waveform, inline Court-Reporter editor, AI Modify drawer, Theater/Fullscreen), FTS5 search, and MP3/WAV clipping.</p>
       </a>
       <a class="card" href="workflows.html">
         <h3>Field &amp; Watch Automations &rarr;</h3>
-        <p>Record on Pixel in the field while a workstation auto-syncs, transcribes, spawns Antigravity tasks, or alerts on remote deletion.</p>
+        <p>Live auto-sync with ticking countdown &amp; per-account progress bars, remote-deletion alerts, external audio import, and Antigravity/Codex triggers.</p>
       </a>
       <a class="card" href="transcription.html">
-        <h3>Local GPU Transcription &rarr;</h3>
-        <p>Full quality control (<code>fast</code>/<code>dual</code>/<code>court</code>, precision, Whisper <code>large-v3</code>) via Roshi's Transcription MCP with FTS5 backfill.</p>
+        <h3>GPU Transcription &amp; Speaker AI &rarr;</h3>
+        <p>Contextual speaker name/role inference (local LLM + vocative/self-intro rules) plus <code>fast</code>/<code>dual</code>/<code>court</code> GPU transcription via Roshi's Transcription MCP.</p>
       </a>
       <a class="card" href="privacy.html">
-        <h3>Privacy &amp; Chain-of-Custody &rarr;</h3>
-        <p>SHA-256 hashing, non-destructive deletion shield, strict ignore lists, PII redaction, and CLI-only policy lock.</p>
+        <h3>Privacy, Encryption &amp; LAN &rarr;</h3>
+        <p>DPAPI/PBKDF2 encrypted cookies, SHA-256 chain-of-custody, non-destructive deletion shield, CLI-locked redaction, and offline QR + mDNS Intranet pairing.</p>
       </a>
     </section>
 
@@ -108,7 +109,7 @@ args = ["roshi-recorder-mcp"]</code></pre>
   </main>
 
   <footer>
-    MIT License &middot;
+    v0.3.1 &middot; MIT License &middot;
     <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub Repository</a> &middot;
     <a href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI</a> &middot;
     <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Official MCP Registry</a> &middot;

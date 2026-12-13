@@ -19,18 +19,25 @@
         <a href="workflows.html">Watch &amp; Workflows</a>
         <a href="transcription.html" aria-current="page">GPU Transcription</a>
         <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">28 Tools</a>
+        <a href="tools.html">30 Tools</a>
         <a href="cli.html">CLI &amp; Setup</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <h1>Local GPU Transcription Quality Controls</h1>
+    <span class="eyebrow">GPU Transcription &amp; Contextual Speaker AI &middot; v0.3.1</span>
+    <h1>Local GPU Transcription &amp; Contextual Speaker Inference</h1>
     <p class="lead">
-      Upgrade Google Recorder's rough draft transcripts using <a href="https://riaevangelist.github.io/roshi-transcription-mcp/"><u>Roshi's Transcription MCP</u></a>
-      (NVIDIA Nemotron-3-Diarization + Whisper <code>large-v3</code> / Parakeet TDT v3 / Nemotron-3.5) with full per-job quality control.
+      Upgrade Google Recorder's rough draft transcripts using <a href="https://riaevangelist.github.io/roshi-transcription-mcp/" target="_blank" rel="noreferrer"><u>Roshi's Transcription MCP</u></a>
+      (NVIDIA Nemotron-3-Diarization + Whisper <code>large-v3</code> / Parakeet TDT v3 / Nemotron-3.5) and de-biased local LLM speaker inference
+      (via Roshi Model Manager / Qwen3.8-27B) with turn-boundary repair and distinct cluster preservation.
     </p>
+
+    <div class="callout">
+      <strong>Honest Speaker Inference &amp; Studio Re-Analysis:</strong> On sync and re-analysis, Roshi preserves distinct <code>Speaker 1..N</code> IDs on Google drafts, applies self-introduction, vocative/direct-address, role heuristics, and local LLM contextual passes without fabricating names, and supports direct inline edits inside the Studio's Court-Reporter view.
+    </div>
 
     <h2>Quality Parameters</h2>
     <table>
@@ -50,12 +57,12 @@
   profile="court",
   precision="bf16",
   include_whisper=True,
-  roster=["Brandon Miller", "Officer Smith"],
+  roster=["Jordan Rivera", "Officer Lee"],
   label_style="title_and_name"
 )</code></pre>
   </main>
 
-  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <footer>v0.3.1 &middot; MIT License &middot; <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub</a> &middot; <a href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Glama</a> &middot; Part of the Roshi Local-First MCP Suite</footer>
   <script src="app.js"></script>
 </body>
 </html>

@@ -19,24 +19,34 @@
         <a href="workflows.html">Watch &amp; Workflows</a>
         <a href="transcription.html">GPU Transcription</a>
         <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">28 Tools</a>
+        <a href="tools.html">30 Tools</a>
         <a href="cli.html">CLI &amp; Setup</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <h1>Core Capabilities</h1>
-    <p class="lead">Built directly on Google Recorder's real backend RPCs (<code>pixelrecorder-pa.clients6.google.com</code>) — no brittle DOM clicking or manual one-by-one downloads.</p>
+    <span class="eyebrow">Capabilities &amp; Vault Studio &middot; v0.3.1</span>
+    <h1>Core Capabilities &amp; Vault Transcript Studio</h1>
+    <p class="lead">Built directly on Google Recorder's real backend RPCs (<code>pixelrecorder-pa.clients6.google.com</code>) and paired with a full-viewport local studio at <code>https://roshi.recorder.local/</code>.</p>
 
     <section class="grid">
       <article class="card">
-        <h3>Multi-Account Direct RPC + Silent Refresh</h3>
-        <p>Sign into Chrome/Edge once per profile. Uses <code>SAPISIDHASH</code> signing and <code>?authuser=N</code> indices with automatic headless cookie refresh on HTTP 401.</p>
+        <h3>TWiN's Bridge Priority &amp; Multi-Account RPC</h3>
+        <p>Routes browser session refresh and auth through <strong>TWiN's Bridge</strong> first (zero remote-debugging prompts, 20s cold-wake / SSE readiness wait, strict no-CDP fallback when Bridge is installed) or live Chrome/Edge multi-profile CDP with <code>SAPISIDHASH</code> signing, <code>?authuser=N</code>, and proactive heartbeat refresh.</p>
+      </article>
+      <article class="card">
+        <h3>Hybrid Vault &amp; Transcript Studio</h3>
+        <p>Full-viewport studio at <code>https://roshi.recorder.local/</code> featuring a vertical icon rail, follow-along editorial &amp; inline-editable Court-Reporter views, Highlight-to-Listen, bottom DAW waveform with speaker pins, Studio Inspector, resizable/minimizable side panels, <strong>Theater Mode</strong>, <strong>Immersive Fullscreen</strong>, and installed PWA launch via <code>open_dashboard</code>.</p>
+      </article>
+      <article class="card">
+        <h3>AI Modify Drawer &amp; Smart Metadata</h3>
+        <p>Natural-language AI Modify drawer (powered by local Qwen3.8-27B via Roshi Model Manager discovery), collapsible Gist/Forensics Summary, auto-applied Smart Titles with permanent user edit lock, safety/emotion/content/custom tags, and full speaker diarization re-analysis.</p>
       </article>
       <article class="card">
         <h3>Hybrid Cloud + Offline FTS5 Search</h3>
-        <p>Query Google's server search (including audio tags like <code>SPEECH</code>, <code>TELEPHONE</code>, <code>LAUGHTER</code>, <code>MUSIC</code>) or search offline with regex, speaker filters, date ranges, and &plusmn;N surrounding turns.</p>
+        <p>Query Google's server search (including audio tags like <code>SPEECH</code>, <code>TELEPHONE</code>, <code>LAUGHTER</code>, <code>MUSIC</code>) or search offline with regex, speaker filter chips, date ranges, and &plusmn;N surrounding turns.</p>
       </article>
       <article class="card">
         <h3>Listen to Any Section &amp; Cut Clips</h3>
@@ -55,7 +65,7 @@
     </div>
   </main>
 
-  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <footer>v0.3.1 &middot; MIT License &middot; <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub</a> &middot; <a href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Glama</a> &middot; Part of the Roshi Local-First MCP Suite</footer>
   <script src="app.js"></script>
 </body>
 </html>

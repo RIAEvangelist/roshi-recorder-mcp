@@ -19,15 +19,21 @@
         <a href="workflows.html">Watch &amp; Workflows</a>
         <a href="transcription.html">GPU Transcription</a>
         <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">28 Tools</a>
+        <a href="tools.html">30 Tools</a>
         <a href="cli.html" aria-current="page">CLI &amp; Setup</a>
+        <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
   <main>
+    <span class="eyebrow">Multi-AI Setup, Studio &amp; CLI &middot; v0.3.1</span>
     <h1>Multi-AI Setup &amp; Standalone CLI</h1>
-    <p class="lead">Run natively inside Hermes, Google Antigravity, Claude Code/Desktop, OpenAI Codex, VS Code / GitHub Copilot, Cursor, Docker — or directly from any terminal with full multi-account CLI parity.</p>
+    <p class="lead">Run natively inside Hermes, Google Antigravity, Claude Code/Desktop, OpenAI Codex, VS Code / GitHub Copilot, Cursor, Docker — or launch the Vault &amp; Transcript Studio at <code>https://roshi.recorder.local/</code>.</p>
+
+    <div class="callout">
+      <strong>TWiN's Bridge &amp; Studio Launch:</strong> Browser auth prioritizes <strong>TWiN's Bridge</strong> (zero remote-debugging prompts, 20s cold-wake / SSE readiness wait, strict no-CDP fallback when installed) and falls back to live Chrome/Edge CDP via <code>https://roshi.recorder.local/setup</code> when Bridge is not installed. Launch the desktop PWA anytime with <code>open_dashboard()</code>.
+    </div>
 
     <h2>Supported Deployment Targets</h2>
     <table>
@@ -58,15 +64,18 @@ AGY_ACCOUNT=field roshi-recorder-cli sync</code></pre>
 .\recorder-tool.ps1 accounts list
 .\recorder-tool.ps1 sync --all
 .\recorder-tool.ps1 search "watch commander" --source both
-.\recorder-tool.ps1 listen &lt;recording_id&gt; --query "coercive control"
+.\recorder-tool.ps1 listen &lt;recording_id&gt; --query "project milestone"
 .\recorder-tool.ps1 clip &lt;recording_id&gt; --start 01:10 --end 01:35 --format mp3
 .\recorder-tool.ps1 import-local "C:\path\to\memo.m4a" --tag field-note
 .\recorder-tool.ps1 transcribe &lt;recording_id&gt; --profile court --precision bf16 --whisper
 .\recorder-tool.ps1 policy lock
-.\recorder-tool.ps1 watch daemon --interval 30</code></pre>
+.\recorder-tool.ps1 watch daemon --interval 30
+
+# Studio &amp; opt-in Intranet (LAN) offline QR / mDNS hosting:
+# MCP tools: open_dashboard(), manage_hosting(action="enable_intranet")</code></pre>
   </main>
 
-  <footer>MIT License &middot; Roshi's Recorder MCP</footer>
+  <footer>v0.3.1 &middot; MIT License &middot; <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub</a> &middot; <a href="https://pypi.org/project/roshi-recorder-mcp/" target="_blank" rel="noreferrer">PyPI</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">Glama</a> &middot; Part of the Roshi Local-First MCP Suite</footer>
   <script src="app.js"></script>
 </body>
 </html>
