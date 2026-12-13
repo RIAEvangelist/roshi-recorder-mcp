@@ -1570,6 +1570,7 @@ def browser_login_and_capture(
         try:
             from .twin_bridge_client import (
                 TwinBridgeClient,
+                TwinBridgeInstalledButUnavailableError,
                 TwinBridgeUnavailableError,
                 ensure_twin_bridge_session,
             )
@@ -1580,7 +1581,8 @@ def browser_login_and_capture(
                 profile_directory=saved_chrome_prof or None,
                 account_hint=acct_hint or None,
                 mcp_id="roshi-recorder-mcp",
-                wake_if_closed=not headless,
+                wake_if_closed=True,
+                raise_if_installed=True,
             )
             if tb_sess is not None:
                 tb_client = TwinBridgeClient(
@@ -1640,6 +1642,8 @@ def browser_login_and_capture(
                         tb_page.clear_indicator()
                         if opened_new:
                             tb_page.close()
+        except TwinBridgeInstalledButUnavailableError:
+            raise
         except TwinBridgeUnavailableError:
             captured_cookies = []
             client_cfg = None
