@@ -133,7 +133,7 @@ def render_court_transcript_pages(
 
     header_block = [
         "=" * 66,
-        f"  AUTOMATED TRANSCRIPT (UNCERTIFIED) — {title.upper()[:46]}",
+        f"  TRANSCRIPT — {title.upper()[:52]}",
         f"  DATE: {created_at or 'Unknown'}   DURATION: {duration_display or '00:00'}   SOURCE: {account or 'local'}",
         "=" * 66,
         "",
@@ -146,7 +146,7 @@ def render_court_transcript_pages(
     md_parts = [
         f"# {title} — Court-Style Transcript",
         "",
-        f"> **Automated Transcript (Uncertified)** · Date: `{created_at or 'Unknown'}` · Duration: `{duration_display or '00:00'}`",
+        f"> **Transcript** · Date: `{created_at or 'Unknown'}` · Duration: `{duration_display or '00:00'}`",
         "",
     ]
     for p in pages:
@@ -393,6 +393,9 @@ def load_recording_studio_payload(
         ct["edited"] = bool(hist)
         correction_count += len(hist)
 
+    dismissed_q = set(transcript.get("dismissed_questions") or [])
+    v_questions = build_verification_questions(red_turns, speakers_seen, dismissed_ids=dismissed_q)
+
     return {
         "status": "ok",
         "recording": pub,
@@ -402,6 +405,7 @@ def load_recording_studio_payload(
         "speakers": speakers_seen,
         "speakers_list": speakers_seen,
         "turns": red_turns,
+        "verification_questions": v_questions,
         "turn_count": len(red_turns),
         "word_count": len(red_words) or int(transcript.get("word_count", 0)),
         "edited_at": str(transcript.get("edited_at") or ""),
@@ -746,6 +750,7 @@ SPEAKER_INFERENCE_SYSTEM_PROMPT = (
     "legal/courtroom/police/medical/counseling/family/customer-service role cues, recording title/account metadata, and confirmed speakers. "
     "CRITICAL DIRECTIONALITY RULE: When cluster X greets or addresses someone by name (e.g. X says 'Hey Isaac, how are you?'), "
     "that name ('Isaac') belongs to the OTHER cluster replying to X — NEVER to cluster X itself! "
+    "CRITICAL PARTY-ROLE RULE: NEVER guess whether a named person in a legal recording is 'Petitioner' or 'Respondent' unless explicitly stated for that person; leave as their name so the user can confirm via Verification Questions. "
     "Never leave a speaker as generic 'Speaker' / 'Speaker 1' when context supports an honest inferred name, title/role, or both. "
     "Never fabricate a proper name not grounded in speech, direct address, or metadata/roster; when only a role/title is supported, use that title/role."
 )
@@ -1748,5 +1753,167 @@ def ai_modify_transcript(
         "edits_applied": total_edits,
         "plan": normalized_plan,
         "synced_files": synced_files,
+        "studio": load_recording_studio_payload(vault, policy, pub["recording_id"]),
+    }
+
+
+_REC_HONORIFIC_NAME_RE = re.compile(r"\b(Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Judge)\s+([A-Z][a-z]{2,20})\b")
+
+
+def build_verification_questions(
+    turns: list[dict[str, Any]],
+    speakers: list[str],
+    *,
+    dismissed_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build actionable post-transcription verification questions with voice-clip playback for unidentified speakers or uncertain roles."""
+    dismissed = set(dismissed_ids or set())
+    questions: list[dict[str, Any]] = []
+    if not turns:
+        return questions
+
+    by_sp: dict[str, list[dict[str, Any]]] = {}
+    sp_manual: dict[str, bool] = {}
+    for t in turns:
+        sp = str(t.get("speaker") or "Speaker 1").strip()
+        by_sp.setdefault(sp, []).append(t)
+        hist = t.get("correction_history") or []
+        if any(
+            ("re-analysis" not in str(h.get("reason") or "").lower())
+            and (h.get("new_speaker") or h.get("previous_speaker"))
+            for h in hist
+        ):
+            sp_manual[sp] = True
+
+    def _best_clip(sp_turns: list[dict[str, Any]]) -> tuple[float, float, str, str]:
+        best = max(
+            sp_turns,
+            key=lambda x: min(10000, max(1000, int(x.get("end_ms") or 0) - int(x.get("start_ms") or 0))) + min(40, len(str(x.get("text") or "").split())) * 80,
+        )
+        s_sec = max(0.0, float(best.get("start_ms") or 0) / 1000.0)
+        e_sec = min(s_sec + 8.0, max(s_sec + 2.5, float(best.get("end_ms") or 0) / 1000.0))
+        quote = " ".join(str(best.get("text") or "").split())[:150]
+        ts = str(best.get("start_display") or "")
+        return round(s_sec, 2), round(e_sec, 2), quote, ts
+
+    other_known = [s for s in speakers if not _is_generic_speaker(s)][:6]
+    for sp, sp_turns in by_sp.items():
+        if sp_manual.get(sp):
+            continue
+        low = sp.lower()
+        if low in ("the court", "judge", "the clerk", "bailiff") or low.startswith("the court"):
+            continue
+        qid = f"spk:{low}"
+        if qid in dismissed:
+            continue
+        s_sec, e_sec, quote, ts = _best_clip(sp_turns)
+
+        if _is_generic_speaker(sp) or low in ("counsel", "attorney", "witness", "representative", "caller"):
+            opts = list(dict.fromkeys([*other_known, "Respondent", "Petitioner", "Counsel", "THE COURT", "Witness"]))[:7]
+            questions.append(
+                {
+                    "id": qid,
+                    "kind": "speaker_identity",
+                    "target_speaker": sp,
+                    "prompt": f"Who is \"{sp}\" ({len(sp_turns)} turn{'s' if len(sp_turns) != 1 else ''})?",
+                    "clip_start_sec": s_sec,
+                    "clip_end_sec": e_sec,
+                    "timestamp": ts,
+                    "quote": quote,
+                    "options": opts,
+                    "placeholder": "Type exact name or role…",
+                }
+            )
+        elif any(tok in low for tok in ("petitioner", "respondent")):
+            base_name = re.sub(r"\s*\([^)]*\)\s*$", "", sp).strip()
+            questions.append(
+                {
+                    "id": qid,
+                    "kind": "speaker_role",
+                    "target_speaker": sp,
+                    "prompt": f"Confirm role for \"{sp}\" — is {base_name} the Respondent, Petitioner, or Counsel?",
+                    "clip_start_sec": s_sec,
+                    "clip_end_sec": e_sec,
+                    "timestamp": ts,
+                    "quote": quote,
+                    "options": [f"{base_name} (Respondent)", f"{base_name} (Petitioner)", f"{base_name} (Counsel)", base_name],
+                    "placeholder": f"Or type exact label for {base_name}…",
+                }
+            )
+
+    return questions[:8]
+
+
+def answer_verification_question(
+    vault: RecordingsVault,
+    policy: PrivacyPolicy,
+    recording_id: str,
+    *,
+    question_id: str,
+    kind: str = "",
+    answer: str = "",
+    target_speaker: str = "",
+    find_text: str = "",
+    dismiss: bool = False,
+    re_render_job: bool = True,
+) -> dict[str, Any]:
+    """Apply a user's answer or dismissal to a Recorder Studio Verification Question and sync all formats."""
+    raw = vault.get_recording_raw(recording_id)
+    if not raw:
+        raise LookupError(f"Recording {recording_id!r} not found.")
+    pub = vault.get_recording(recording_id)
+    if not pub:
+        raise LookupError(f"Recording {recording_id!r} not found.")
+
+    clean_ans = str(answer or "").strip()
+    qid = str(question_id or "").strip()
+
+    if not dismiss and clean_ans:
+        if kind in ("speaker_identity", "speaker_role") and target_speaker:
+            if clean_ans != target_speaker:
+                edit_and_sync_transcript(
+                    vault,
+                    policy,
+                    recording_id,
+                    rename_speaker_from=target_speaker,
+                    rename_speaker_to=clean_ans,
+                    reason="User verified speaker identity",
+                    re_render_job=re_render_job,
+                )
+            else:
+                tr = _load_normalized_transcript(vault, vault.get_recording_raw(recording_id) or raw)
+                now = _utc_now_iso()
+                for t in tr.get("turns") or []:
+                    if str(t.get("speaker") or "").strip().lower() == target_speaker.strip().lower():
+                        t.setdefault("correction_history", []).append(
+                            {"at": now, "previous_speaker": target_speaker, "new_speaker": clean_ans, "reason": "User confirmed speaker identity"}
+                        )
+                vault.upsert_recording({"recording_id": raw["recording_id"]}, account=raw["account"], source=raw["source"], transcript=tr)
+        elif kind == "spelling" and find_text:
+            if clean_ans != find_text:
+                edit_and_sync_transcript(
+                    vault,
+                    policy,
+                    recording_id,
+                    find_text=find_text,
+                    replace_text=clean_ans,
+                    case_sensitive=False,
+                    whole_word=True,
+                    reason=f"User verified spelling '{find_text}' -> '{clean_ans}'",
+                    re_render_job=re_render_job,
+                )
+
+    if qid:
+        cur_raw = vault.get_recording_raw(recording_id) or raw
+        tr = _load_normalized_transcript(vault, cur_raw)
+        tr["dismissed_questions"] = list(dict.fromkeys([*(tr.get("dismissed_questions") or []), qid]))
+        vault.upsert_recording({"recording_id": raw["recording_id"]}, account=raw["account"], source=raw["source"], transcript=tr)
+
+    return {
+        "status": "ok",
+        "recording_id": pub["recording_id"],
+        "question_id": qid,
+        "dismissed": bool(dismiss),
+        "answer": clean_ans,
         "studio": load_recording_studio_payload(vault, policy, pub["recording_id"]),
     }

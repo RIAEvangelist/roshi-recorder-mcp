@@ -940,7 +940,143 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       padding: 5px 6px;
       font-size: 0.71rem;
       border-radius: 7px;
+      cursor: pointer;
     }
+    /* Native Document Preview & Download Modal */
+    dialog.doc-viewer-dialog {
+      width: min(1080px, calc(100vw - 32px));
+      height: min(88vh, 860px);
+      max-width: none;
+      max-height: none;
+      padding: 0;
+      border-radius: 14px;
+      background: var(--card-solid);
+      border: 1px solid rgba(212, 168, 83, 0.45);
+      color: var(--text);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    dialog.doc-viewer-dialog[open] { display: flex; flex-direction: column; }
+    dialog.doc-viewer-dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background: rgba(4, 9, 18, 0.78);
+      backdrop-filter: blur(4px);
+    }
+    .doc-viewer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 14, 26, 0.96);
+    }
+    .doc-viewer-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .doc-viewer-title { margin: 0; font-size: 0.98rem; color: #fde68a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .doc-viewer-meta { font-size: 0.73rem; color: var(--muted); }
+    .doc-viewer-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .doc-viewer-tabs {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border-soft);
+      background: rgba(11, 20, 36, 0.92);
+    }
+    .doc-viewer-tab {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border-soft);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .doc-viewer-tab:hover { color: var(--text); border-color: rgba(212, 168, 83, 0.5); }
+    .doc-viewer-tab.active { color: #09111f; background: #fde68a; border-color: #fde68a; }
+    .doc-viewer-stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      overflow: auto;
+      background: #101722;
+      display: flex;
+      flex-direction: column;
+    }
+    .doc-viewer-frame { width: 100%; height: 100%; border: 0; flex: 1; background: #141923; }
+    .doc-viewer-pre {
+      margin: 0;
+      padding: 20px 24px;
+      flex: 1;
+      overflow: auto;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.55;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .doc-viewer-md {
+      max-width: 860px;
+      width: 100%;
+      margin: 18px auto;
+      padding: 26px 32px;
+      background: #fcfbf7;
+      color: #0f172a;
+      border-radius: 8px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      font-family: Georgia, serif;
+      line-height: 1.62;
+      font-size: 0.93rem;
+    }
+    .doc-viewer-md h1, .doc-viewer-md h2, .doc-viewer-md h3 { margin: 14px 0 8px; color: #0b1320; }
+    .doc-viewer-md pre { background: #eef2f7; padding: 10px 12px; border-radius: 6px; overflow: auto; font-size: 0.8rem; }
+    .doc-viewer-md code { background: #eef2f7; padding: 1px 4px; border-radius: 4px; font-size: 0.85em; }
+    .doc-viewer-md hr { border: 0; border-top: 1px solid #cbd5e1; margin: 16px 0; }
+    .vq-bar {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 14px;
+      background: rgba(15, 25, 42, 0.96);
+      border-bottom: 1px solid rgba(212, 168, 83, 0.36);
+      max-height: 240px;
+      overflow: auto;
+      flex-shrink: 0;
+    }
+    .vq-bar.open { display: flex; }
+    .vq-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .vq-head strong { font-size: 0.79rem; color: #fde68a; }
+    .vq-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(8, 16, 28, 0.78);
+      border: 1px solid var(--border-soft);
+    }
+    .vq-prompt { font-size: 0.79rem; font-weight: 600; color: var(--text); }
+    .vq-quote { font-size: 0.74rem; color: var(--muted); font-style: italic; }
+    .vq-opts { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .vq-opt-btn {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      border: 1px solid rgba(212, 168, 83, 0.42);
+      background: rgba(212, 168, 83, 0.12);
+      color: #fde68a;
+      cursor: pointer;
+    }
+    .vq-opt-btn:hover { background: #fde68a; color: #08101c; }
+    .vq-custom-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .vq-custom-row input { flex: 1; min-width: 170px; padding: 4px 8px; font-size: 0.75rem; }
     .insp-tags-toggle {
       width: 100%;
       display: flex;
@@ -2498,9 +2634,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <div class="muted" style="font-size:0.76rem;">Runs brand-new local GPU diarization, multi-pass ASR, Court PDF/DOCX rendering, and Gist/Forensics analysis directly from your original SHA-256 audio file.</div>
                   <div class="row" style="gap:8px;">
                     <select id="reanalyze-gpu-profile" style="padding:5px 8px; font-size:0.78rem;">
-                      <option value="dual" selected>GPU: Dual (Recommended)</option>
-                      <option value="court">GPU: Court Max</option>
-                      <option value="fast">GPU: Fast</option>
+                      <option value="dual" selected>★ Best Quality (Recommended) — Dual ASR</option>
+                      <option value="court">High — Court Multi-Pass Max</option>
+                      <option value="fast">Fastest — Quick Single-Pass Draft</option>
                     </select>
                     <label class="row" style="gap:5px; font-size:0.76rem; color:var(--muted); cursor:pointer;">
                       <input type="checkbox" id="reanalyze-keep-roster" style="accent-color:var(--cyan);"> Keep speaker names as roster
@@ -2526,6 +2662,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
               <div class="muted" style="font-size:0.73rem; margin-top:8px;">Chain-of-custody protected: your original SHA-256 audio file and <code>google_transcript.json</code> backup are never deleted.</div>
             </div>
+
+            <!-- Post-Transcription Verification Questions Bar -->
+            <div id="rec-vq-bar" class="vq-bar" aria-label="Post-transcription speaker and identity verification"></div>
 
             <!-- Dedicated Scrollable Follow-Along Transcript Viewport -->
             <div id="transcript-scroll-wrap" class="transcript-scroll-wrap">
@@ -2904,6 +3043,25 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       </form>
     </div>
   </div>
+
+  <!-- In-App Document Preview & Download Dialog -->
+  <dialog id="dlg-doc-viewer" class="doc-viewer-dialog" closedby="any" aria-labelledby="doc-viewer-title">
+    <div class="doc-viewer-head">
+      <div class="doc-viewer-title-wrap">
+        <h1 id="doc-viewer-title" class="doc-viewer-title">Document Preview</h1>
+        <span id="doc-viewer-meta" class="doc-viewer-meta"></span>
+      </div>
+      <div class="doc-viewer-actions">
+        <button type="button" id="doc-viewer-raw-btn" class="btn ghost xs" style="display:none;" onclick="toggleDocViewerRaw()">Raw Markdown</button>
+        <button type="button" id="doc-viewer-copy" class="btn ghost xs" style="display:none;" onclick="copyDocViewerText()">Copy Text</button>
+        <a id="doc-viewer-open" class="btn ghost xs" href="#" target="_blank" rel="noopener">Open Tab ↗</a>
+        <a id="doc-viewer-download" class="btn primary xs" href="#" download>⬇ Download</a>
+        <form method="dialog" style="margin:0;"><button type="submit" class="btn ghost xs" autofocus aria-label="Close document preview">✕ Close</button></form>
+      </div>
+    </div>
+    <div id="doc-viewer-tabs" class="doc-viewer-tabs"></div>
+    <div id="doc-viewer-stage" class="doc-viewer-stage"></div>
+  </dialog>
 
   <script>
     // =========================================================================
@@ -3938,8 +4096,9 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         playBtn.textContent = 'No Audio File';
       }
 
-      // Export links
+      // Export links & Verification Questions
       renderExportsRow(studio.exports || []);
+      renderRecVerificationQuestions();
 
       // Populate Rename Speaker dropdown & interactive Speaker Filter Chips
       const spSel = document.getElementById('rs-from');
@@ -3967,8 +4126,91 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    let recVqCollapsed = false;
+
+    function playClipWindow(startSec, endSec) {
+      if (!audioEl || !audioEl.src) return;
+      segmentStopAt = Math.max(startSec + 0.5, endSec);
+      segmentLoopStart = null;
+      audioEl.currentTime = Math.max(0, Number(startSec) || 0);
+      audioEl.play().catch(() => {});
+    }
+
+    function renderRecVerificationQuestions() {
+      const bar = document.getElementById('rec-vq-bar');
+      if (!bar) return;
+      const qs = (currentStudio && currentStudio.verification_questions) || [];
+      if (!qs.length || recVqCollapsed) {
+        bar.classList.remove('open');
+        bar.innerHTML = '';
+        return;
+      }
+      bar.classList.add('open');
+      bar.innerHTML =
+        '<div class="vq-head"><strong>❓ Quick Verification Questions (' + qs.length + ') — Listen &amp; confirm speaker identities</strong>' +
+        '<button type="button" class="btn ghost xs" onclick="recVqCollapsed=true;renderRecVerificationQuestions()">Hide</button></div>' +
+        qs.map((q, idx) => (
+          '<div class="vq-card">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+              '<span class="vq-prompt">' + escapeHtml(q.prompt) + '</span>' +
+              '<div style="display:flex;gap:5px">' +
+                '<button type="button" class="btn ghost xs" onclick="playClipWindow(' + Number(q.clip_start_sec || 0) + ', ' + Number(q.clip_end_sec || 5) + ')">▶ Play Clip (' + escapeHtml(q.timestamp || '00:00') + ')</button>' +
+                '<button type="button" class="btn ghost xs" onclick="submitRecVerificationAnswer(' + idx + ', \'\', true)">Dismiss</button>' +
+              '</div>' +
+            '</div>' +
+            (q.quote ? '<div class="vq-quote">“' + escapeHtml(q.quote) + '”</div>' : '') +
+            '<div class="vq-opts">' +
+              (q.options || []).map((opt) => (
+                '<button type="button" class="vq-opt-btn" onclick="submitRecVerificationAnswer(' + idx + ', ' + escapeHtml(JSON.stringify(opt)) + ', false)">' + escapeHtml(opt) + '</button>'
+              )).join('') +
+            '</div>' +
+            '<div class="vq-custom-row">' +
+              '<input type="text" id="rec-vq-inp-' + idx + '" placeholder="' + escapeHtml(q.placeholder || 'Type exact name or role…') + '" onkeydown="if(event.key===\'Enter\') submitRecVerificationAnswer(' + idx + ', this.value, false)">' +
+              '<button type="button" class="btn primary xs" onclick="submitRecVerificationAnswer(' + idx + ', document.getElementById(\'rec-vq-inp-' + idx + '\').value, false)">Apply</button>' +
+            '</div>' +
+          '</div>'
+        )).join('');
+    }
+
+    async function submitRecVerificationAnswer(idx, answerVal, dismiss) {
+      const qs = (currentStudio && currentStudio.verification_questions) || [];
+      const q = qs[idx];
+      if (!q || !selectedRecordingId) return;
+      const ans = String(answerVal || '').trim();
+      if (!dismiss && !ans) { showToast('Pick an option or type a name/role first.', true); return; }
+      setLoading(true, dismiss ? 'Dismissing question…' : 'Confirming identity & syncing all exports…');
+      try {
+        const resp = await fetch('/api/v1/vault/recordings/' + encodeURIComponent(selectedRecordingId) + '/answer-question', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            question_id: q.id,
+            kind: q.kind,
+            answer: ans,
+            target_speaker: q.target_speaker || '',
+            find_text: q.find_text || '',
+            dismiss: !!dismiss
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        if (data.studio) {
+          currentStudio = data.studio;
+          applyStudioPayload(data.studio);
+        }
+        showToast(dismiss ? 'Question dismissed.' : ('Confirmed: ' + ans + ' (synced all formats).'));
+      } catch (e) {
+        showToast('Verification failed: ' + e.message, true);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    let docViewerState = { items: [], activeIdx: 0, rawText: '', rawMode: false };
+
     function renderExportsRow(exportsList) {
       const row = document.getElementById('studio-exports-row');
+      docViewerState.items = Array.isArray(exportsList) ? exportsList : [];
       if (!exportsList.length) {
         row.style.display = 'none';
         row.innerHTML = '';
@@ -3976,16 +4218,170 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       row.style.display = 'grid';
       row.innerHTML = '';
-      exportsList.forEach((exp) => {
-        const a = document.createElement('a');
-        a.className = 'btn ghost xs export-chip';
-        a.href = withQueryToken(exp.url);
-        a.download = exp.filename || '';
-        a.textContent = exp.label;
-        a.title = 'Download ' + (exp.filename || exp.label) + (exp.size_bytes ? ' (' + Math.max(1, Math.round(exp.size_bytes / 1024)) + ' KB)' : '');
-        row.appendChild(a);
+      exportsList.forEach((exp, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn ghost xs export-chip';
+        btn.textContent = exp.label;
+        btn.title = 'Preview & download ' + (exp.filename || exp.label) + (exp.size_bytes ? ' (' + Math.max(1, Math.round(exp.size_bytes / 1024)) + ' KB)' : '');
+        btn.addEventListener('click', () => openDocViewer(idx));
+        row.appendChild(btn);
       });
     }
+
+    function _appendDocQuery(url, key, val) {
+      return url + (url.includes('?') ? '&' : '?') + encodeURIComponent(key) + '=' + encodeURIComponent(val);
+    }
+
+    function _renderSimpleMarkdown(mdText) {
+      const lines = String(mdText || '').replace(/\r\n/g, '\n').split('\n');
+      let html = '';
+      let inCode = false;
+      for (const line of lines) {
+        if (line.trim().startsWith('```')) {
+          html += inCode ? '</code></pre>' : '<pre><code>';
+          inCode = !inCode;
+          continue;
+        }
+        if (inCode) { html += escapeHtml(line) + '\n'; continue; }
+        const trimmed = line.trim();
+        if (!trimmed) { html += '<div style="height:8px"></div>'; continue; }
+        if (/^---+$/.test(trimmed)) { html += '<hr>'; continue; }
+        let body = escapeHtml(line)
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+        if (trimmed.startsWith('### ')) html += '<h3>' + body.replace(/^\s*###\s+/, '') + '</h3>';
+        else if (trimmed.startsWith('## ')) html += '<h2>' + body.replace(/^\s*##\s+/, '') + '</h2>';
+        else if (trimmed.startsWith('# ')) html += '<h1>' + body.replace(/^\s*#\s+/, '') + '</h1>';
+        else html += '<p style="margin:0 0 6px">' + body + '</p>';
+      }
+      if (inCode) html += '</code></pre>';
+      return html;
+    }
+
+    async function openDocViewer(idx) {
+      const items = docViewerState.items || [];
+      if (!items.length) return;
+      docViewerState.activeIdx = Math.max(0, Math.min(idx || 0, items.length - 1));
+      docViewerState.rawMode = false;
+      const dlg = document.getElementById('dlg-doc-viewer');
+      if (dlg && !dlg.open) dlg.showModal();
+      await loadDocViewerItem(docViewerState.activeIdx);
+    }
+
+    function toggleDocViewerRaw() {
+      docViewerState.rawMode = !docViewerState.rawMode;
+      renderDocViewerText();
+    }
+
+    function renderDocViewerText() {
+      const stage = document.getElementById('doc-viewer-stage');
+      const ex = docViewerState.items[docViewerState.activeIdx];
+      if (!stage || !ex) return;
+      const fname = String(ex.filename || '').toLowerCase();
+      const isMd = ex.kind === 'court_md' || ex.kind === 'timestamped_md' || ex.kind === 'md' || fname.endsWith('.md');
+      const rawBtn = document.getElementById('doc-viewer-raw-btn');
+      if (rawBtn) {
+        rawBtn.style.display = isMd ? 'inline-flex' : 'none';
+        rawBtn.textContent = docViewerState.rawMode ? 'Rendered' : 'Raw Markdown';
+      }
+      if (isMd && !docViewerState.rawMode) {
+        stage.innerHTML = '<article class="doc-viewer-md">' + _renderSimpleMarkdown(docViewerState.rawText) + '</article>';
+      } else {
+        stage.innerHTML = '<pre class="doc-viewer-pre">' + escapeHtml(docViewerState.rawText) + '</pre>';
+      }
+    }
+
+    async function copyDocViewerText() {
+      if (!docViewerState.rawText) return;
+      try {
+        await navigator.clipboard.writeText(docViewerState.rawText);
+        showToast('Copied document text to clipboard.');
+      } catch (e) {
+        showToast('Copy failed: ' + e.message, true);
+      }
+    }
+
+    async function loadDocViewerItem(idx) {
+      const items = docViewerState.items || [];
+      const ex = items[idx];
+      if (!ex) return;
+      docViewerState.activeIdx = idx;
+      docViewerState.rawText = '';
+      const titleEl = document.getElementById('doc-viewer-title');
+      const metaEl = document.getElementById('doc-viewer-meta');
+      const dlLink = document.getElementById('doc-viewer-download');
+      const openLink = document.getElementById('doc-viewer-open');
+      const copyBtn = document.getElementById('doc-viewer-copy');
+      const rawBtn = document.getElementById('doc-viewer-raw-btn');
+      const tabsEl = document.getElementById('doc-viewer-tabs');
+      const stage = document.getElementById('doc-viewer-stage');
+
+      const kb = ex.size_bytes ? (Math.max(1, Math.round(ex.size_bytes / 1024)) + ' KB') : '';
+      if (titleEl) titleEl.textContent = ex.label || ex.filename || 'Document Preview';
+      if (metaEl) metaEl.textContent = [ex.filename || '', kb].filter(Boolean).join(' · ');
+
+      const inlineUrl = withQueryToken(ex.url);
+      const dlUrl = withQueryToken(_appendDocQuery(ex.url, 'download', '1'));
+      const fname = String(ex.filename || '').toLowerCase();
+      const isPdf = ex.kind === 'pdf' || fname.endsWith('.pdf');
+      const isDocx = ex.kind === 'docx' || fname.endsWith('.docx');
+      const previewUrl = isDocx ? withQueryToken(_appendDocQuery(ex.url, 'preview', 'html')) : inlineUrl;
+
+      if (dlLink) { dlLink.href = dlUrl; dlLink.setAttribute('download', ex.filename || ''); }
+      if (openLink) { openLink.href = previewUrl; }
+      if (tabsEl) {
+        tabsEl.innerHTML = items.map((it, i) => (
+          '<button type="button" class="doc-viewer-tab' + (i === idx ? ' active' : '') + '" onclick="loadDocViewerItem(' + i + ')">' + escapeHtml(it.label) + '</button>'
+        )).join('');
+      }
+      if (copyBtn) copyBtn.style.display = 'none';
+      if (rawBtn) rawBtn.style.display = 'none';
+      if (!stage) return;
+
+      if (isPdf) {
+        stage.innerHTML = '<iframe class="doc-viewer-frame" src="' + escapeHtml(inlineUrl) + '#view=FitH" title="' + escapeHtml(ex.label || 'PDF Preview') + '"></iframe>';
+        return;
+      }
+      if (isDocx) {
+        stage.innerHTML = '<iframe class="doc-viewer-frame" sandbox="allow-same-origin" src="' + escapeHtml(previewUrl) + '" title="' + escapeHtml(ex.label || 'DOCX Preview') + '"></iframe>';
+        return;
+      }
+      stage.innerHTML = '<div style="padding:28px;text-align:center;color:var(--muted);">Loading document preview…</div>';
+      try {
+        const res = await fetch(inlineUrl, { headers: authHeaders() });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        let text = await res.text();
+        if (ex.kind === 'json' || fname.endsWith('.json')) {
+          try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
+        }
+        docViewerState.rawText = text;
+        if (copyBtn) copyBtn.style.display = 'inline-flex';
+        renderDocViewerText();
+      } catch (e) {
+        stage.innerHTML = '<div style="padding:28px;color:#fecaca;">Preview error: ' + escapeHtml(e.message) + '</div>';
+      }
+    }
+
+    (function initDocViewerLightDismissFallback() {
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        document.addEventListener('pointerdown', (e) => {
+          document.querySelectorAll('dialog[closedby="any"][open]').forEach((dlg) => {
+            const r = dlg.getBoundingClientRect();
+            dlg._pressedOutside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+          });
+        });
+        document.addEventListener('pointerup', (e) => {
+          document.querySelectorAll('dialog[closedby="any"][open]').forEach((dlg) => {
+            const r = dlg.getBoundingClientRect();
+            const out = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+            if (dlg._pressedOutside && out) dlg.close();
+            dlg._pressedOutside = false;
+          });
+        });
+      }
+    })();
 
     function toggleInspectorTags() {
       const body = document.getElementById('insp-tags-body');

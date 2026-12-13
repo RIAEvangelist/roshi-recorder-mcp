@@ -100,7 +100,15 @@ class RecorderClient:
                 "Session expired (401/403). Call `refresh_account_session(...)` or `connect_account(...)`.",
                 status_code=401,
             )
-        if not profile.profile_dir or not Path(profile.profile_dir).exists():
+        has_local_prof = bool(profile.profile_dir and Path(profile.profile_dir).exists())
+        has_bridge = False
+        try:
+            from .twin_bridge_client import get_twin_bridge_status
+
+            has_bridge = bool(get_twin_bridge_status(mcp_id="roshi-recorder-mcp").get("connected"))
+        except Exception:
+            has_bridge = False
+        if not has_local_prof and not has_bridge:
             raise RecorderAPIError(
                 f"Session expired for account {profile.alias!r} and no browser profile exists for silent refresh. "
                 "Call `connect_account(...)` to sign in again.",

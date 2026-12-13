@@ -720,9 +720,38 @@ def open_url_in_browser(
     *,
     browser: str | None = None,
     state_dir: Path | str | None = None,
+    profile_directory: str | None = None,
+    account_hint: str | None = None,
+    mcp_id: str = "roshi-recorder-mcp",
 ) -> dict[str, Any]:
-    """Open a URL in the active loaded window of the user's chosen system browser (zero custom flags)."""
+    """Open a URL directly in the resolved `--profile-directory` of the user's chosen system browser (zero custom flags)."""
+    from .browser_profiles import (
+        is_isolated_windows_desktop,
+        resolve_profile_for_account,
+        try_delegate_open_via_server_manager,
+    )
+
     chosen = resolve_browser_choice(browser, state_dir=state_dir, require_chromium=False)
+    bid = str(chosen.get("id") or "chrome").lower()
+    resolved = resolve_profile_for_account(
+        account_hint=account_hint,
+        profile_directory=profile_directory,
+        browser_id=bid,
+        mcp_id=mcp_id,
+    )
+    target_profile = resolved.get("profile_directory")
+
+    if is_isolated_windows_desktop():
+        delegated = try_delegate_open_via_server_manager(
+            url,
+            browser_id=bid,
+            profile_directory=target_profile,
+            account_hint=account_hint,
+            mcp_id=mcp_id,
+        )
+        if delegated is not None:
+            return {"opened": True, "browser": chosen, "profile_directory": target_profile, "delegated": True}
+
     exe = chosen.get("executable_path")
     popen_kwargs: dict[str, Any] = {
         "stdout": subprocess.DEVNULL,
@@ -736,6 +765,17 @@ def open_url_in_browser(
     else:
         popen_kwargs["start_new_session"] = True
 
+    if exe and Path(exe).is_file():
+        cmd = [exe]
+        if target_profile and chosen.get("is_chromium", True):
+            cmd.append(f"--profile-directory={target_profile}")
+        cmd.append(url)
+        try:
+            subprocess.Popen(cmd, **popen_kwargs)
+            return {"opened": True, "browser": chosen, "profile_directory": target_profile}
+        except OSError:
+            pass
+
     if sys.platform == "darwin" and chosen.get("id") not in ("system", "fallback"):
         mac_app_names = {
             "chrome": "Google Chrome",
@@ -747,22 +787,21 @@ def open_url_in_browser(
             "opera": "Opera",
             "chromium": "Chromium",
         }
-        app_name = mac_app_names.get(str(chosen.get("id") or "").lower(), str(chosen.get("name") or ""))
+        app_name = mac_app_names.get(bid, str(chosen.get("name") or ""))
         if app_name:
             try:
-                subprocess.Popen(["open", "-a", app_name, url], **popen_kwargs)
-                return {"opened": True, "browser": chosen}
+                mac_cmd = ["open", "-a", app_name]
+                if target_profile and chosen.get("is_chromium", True):
+                    mac_cmd += ["--args", f"--profile-directory={target_profile}", url]
+                else:
+                    mac_cmd.append(url)
+                subprocess.Popen(mac_cmd, **popen_kwargs)
+                return {"opened": True, "browser": chosen, "profile_directory": target_profile}
             except OSError:
                 pass
 
-    if exe and Path(exe).is_file():
-        try:
-            subprocess.Popen([exe, url], **popen_kwargs)
-            return {"opened": True, "browser": chosen}
-        except OSError:
-            pass
     webbrowser.open(url)
-    return {"opened": True, "browser": chosen}
+    return {"opened": True, "browser": chosen, "profile_directory": target_profile}
 
 
 def _wake_live_browser_for_cdp(
@@ -771,14 +810,23 @@ def _wake_live_browser_for_cdp(
     wake_url: str = f"{RECORDER_ORIGIN}/",
     state_dir: Path | str | None = None,
     wait_seconds: float = 8.0,
+    profile_directory: str | None = None,
+    account_hint: str | None = None,
 ) -> dict[str, Any] | None:
-    """If remote debugging was previously enabled (`DevToolsActivePort` exists) but browser is closed, wake it cleanly."""
+    """Wake or open the user's real browser directly into the resolved `--profile-directory` and target URL.
+
+    Never gets stuck when the browser is closed (even if no `DevToolsActivePort` file exists yet).
+    """
     live = detect_live_browser_cdp(browser_id)
     if live is not None:
         return live
-    if not _has_devtools_port_file(browser_id):
-        return None
-    open_url_in_browser(wake_url, browser=browser_id, state_dir=state_dir)
+    open_url_in_browser(
+        wake_url,
+        browser=browser_id,
+        state_dir=state_dir,
+        profile_directory=profile_directory,
+        account_hint=account_hint,
+    )
     deadline = time.time() + max(2.0, float(wait_seconds))
     while time.time() < deadline:
         live = detect_live_browser_cdp(browser_id)
@@ -1507,13 +1555,109 @@ def browser_login_and_capture(
     captured_cookies: list[dict[str, Any]] = []
     client_cfg: dict[str, Any] | None = None
     auth_source = "isolated_profile"
+    bridge_session_meta: dict[str, Any] | None = None
+
+    bid_str = str(chosen_browser.get("id") or "")
+    saved_chrome_prof = (
+        str(existing_profile.extra.get("chrome_profile_directory") or "").strip()
+        if (existing_profile and isinstance(existing_profile.extra, dict))
+        else ""
+    )
+    acct_hint = (existing_profile.email if existing_profile and existing_profile.email else "") or (alias or "")
+
+    # Primary zero-prompt path: TWiN's Bridge MV3 extension (silent cookie hydration first)
+    if use_live_browser is not False:
+        try:
+            from .twin_bridge_client import (
+                TwinBridgeClient,
+                TwinBridgeUnavailableError,
+                ensure_twin_bridge_session,
+            )
+
+            tb_sess = ensure_twin_bridge_session(
+                target_url,
+                browser_id=bid_str,
+                profile_directory=saved_chrome_prof or None,
+                account_hint=acct_hint or None,
+                mcp_id="roshi-recorder-mcp",
+                wake_if_closed=not headless,
+            )
+            if tb_sess is not None:
+                tb_client = TwinBridgeClient(
+                    mcp_id="roshi-recorder-mcp",
+                    session_id=str(tb_sess.get("session_id") or ""),
+                    browser_id=str(tb_sess.get("browser") or bid_str),
+                    profile_directory=str(tb_sess.get("profile_directory") or saved_chrome_prof or ""),
+                    account_hint=acct_hint,
+                )
+                rec_domains = [
+                    "recorder.google.com",
+                    "pixelrecorder-pa.clients6.google.com",
+                    "google.com",
+                    "accounts.google.com",
+                ]
+                silent_cookies = tb_client.get_cookies(domains=rec_domains)
+                cmap = {c["name"]: c["value"] for c in silent_cookies if c.get("name")}
+                if any(k in cmap for k in SAPISID_COOKIE_NAMES):
+                    try:
+                        cfg_probe = fetch_client_config(silent_cookies, authuser=authuser, timeout=15.0)
+                        if cfg_probe.get("email"):
+                            captured_cookies = silent_cookies
+                            client_cfg = cfg_probe
+                            auth_source = "twin_bridge"
+                            bridge_session_meta = tb_sess
+                    except Exception:
+                        pass
+
+                if (not client_cfg or not captured_cookies) and not headless:
+                    _ctx, tb_page, opened_new = tb_client.open_context_and_page(
+                        target_url,
+                        match_prefixes=[RECORDER_ORIGIN],
+                        activate=True,
+                        service_name="Roshi Recorder",
+                        status_text="Waiting for Google Recorder sign-in…",
+                    )
+                    try:
+                        deadline = time.time() + max(10, int(timeout_seconds))
+                        while time.time() < deadline:
+                            c_list = tb_client.get_cookies(domains=rec_domains)
+                            c_map = {c["name"]: c["value"] for c in c_list if c.get("name")}
+                            if any(k in c_map for k in SAPISID_COOKIE_NAMES):
+                                try:
+                                    cfg_probe = fetch_client_config(c_list, authuser=authuser, timeout=15.0)
+                                    if cfg_probe.get("email"):
+                                        tb_page.set_indicator("Verified! Capturing session…", mode="active", service_name="Roshi Recorder")
+                                        tb_page.wait_for_timeout(900)
+                                        captured_cookies = tb_client.get_cookies(domains=rec_domains)
+                                        client_cfg = cfg_probe
+                                        auth_source = "twin_bridge"
+                                        bridge_session_meta = tb_sess
+                                        break
+                                except Exception:
+                                    pass
+                            tb_page.wait_for_timeout(1200)
+                    finally:
+                        tb_page.clear_indicator()
+                        if opened_new:
+                            tb_page.close()
+        except TwinBridgeUnavailableError:
+            captured_cookies = []
+            client_cfg = None
+        except Exception:
+            captured_cookies = []
+            client_cfg = None
 
     live_cdp = None
-    if not headless and use_live_browser is not False:
-        bid_str = str(chosen_browser.get("id") or "")
+    if (not client_cfg or not captured_cookies) and not headless and use_live_browser is not False:
         live_cdp = detect_live_browser_cdp(bid_str)
         if live_cdp is None:
-            live_cdp = _wake_live_browser_for_cdp(bid_str, wake_url=target_url, state_dir=store.config_dir)
+            live_cdp = _wake_live_browser_for_cdp(
+                bid_str,
+                wake_url=target_url,
+                state_dir=store.config_dir,
+                profile_directory=saved_chrome_prof or None,
+                account_hint=acct_hint or None,
+            )
         if use_live_browser is True and live_cdp is None:
             try:
                 lock_file.unlink(missing_ok=True)
@@ -1535,100 +1679,101 @@ def browser_login_and_capture(
             }
 
     try:
-        with sync_playwright() as p:
-            if live_cdp is not None:
-                cdp_browser = p.chromium.connect_over_cdp(
-                    str(live_cdp["ws_url"]),
-                    timeout=60_000,
-                )
-                page = None
-                opened_temp_tab = False
-                context = None
-                try:
-                    context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
-                    existing_pages = list(getattr(context, "pages", []) or [])
-                    reusable = next(
-                        (
-                            pg
-                            for pg in existing_pages
-                            if str(getattr(pg, "url", "") or "").startswith(target_url)
-                        ),
-                        None,
+        if not client_cfg or not captured_cookies:
+            with sync_playwright() as p:
+                if live_cdp is not None:
+                    cdp_browser = p.chromium.connect_over_cdp(
+                        str(live_cdp["ws_url"]),
+                        timeout=60_000,
                     )
-                    if reusable is not None:
-                        page = reusable
-                    else:
-                        page = context.new_page()
-                        opened_temp_tab = True
+                    page = None
+                    opened_temp_tab = False
+                    context = None
                     try:
-                        page.bring_to_front()
-                    except Exception:
-                        pass
-                    if opened_temp_tab or not str(getattr(page, "url", "") or "").startswith(target_url):
-                        page.goto(target_url, wait_until="domcontentloaded", timeout=35_000)
-                    captured_cookies, client_cfg = _poll_google_recorder_session(
-                        context,
-                        page,
-                        authuser=int(authuser),
-                        headless=False,
-                        timeout_seconds=timeout_seconds,
-                    )
-                    auth_source = "live_browser_cdp"
-                finally:
-                    if page is not None and opened_temp_tab:
-                        try:
-                            other_pages = [
+                        context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
+                        existing_pages = list(getattr(context, "pages", []) or [])
+                        reusable = next(
+                            (
                                 pg
-                                for pg in (getattr(context, "pages", []) or [])
-                                if pg is not page and str(getattr(pg, "url", "") or "") != "about:blank"
-                            ]
-                            if other_pages or not getattr(context, "pages", None):
-                                page.close()
-                            else:
-                                page.goto(CANONICAL_DASHBOARD_URL, wait_until="domcontentloaded", timeout=10_000)
+                                for pg in existing_pages
+                                if str(getattr(pg, "url", "") or "").startswith(target_url)
+                            ),
+                            None,
+                        )
+                        if reusable is not None:
+                            page = reusable
+                        else:
+                            page = context.new_page()
+                            opened_temp_tab = True
+                        try:
+                            page.bring_to_front()
                         except Exception:
                             pass
-                    try:
-                        cdp_browser.close()
-                    except Exception:
-                        pass
-            else:
-                launch_kwargs: dict[str, Any] = {
-                    "user_data_dir": str(profile_dir),
-                    "headless": bool(headless),
-                    "ignore_default_args": ["--enable-automation", "--no-sandbox"],
-                }
-                if channel:
-                    launch_kwargs["channel"] = channel
-                elif browser_path and Path(browser_path).is_file():
-                    launch_kwargs["executable_path"] = browser_path
-                try:
-                    context = p.chromium.launch_persistent_context(**launch_kwargs)
-                except Exception:
-                    launch_kwargs.pop("channel", None)
-                    launch_kwargs.pop("executable_path", None)
-                    context = p.chromium.launch_persistent_context(**launch_kwargs)
-
-                try:
-                    # Hydrate saved encrypted cookies for headless refresh (including live-CDP-captured accounts)
-                    if headless and existing_profile is not None:
-                        saved_cookies = _sanitize_playwright_cookies(store.load_cookies_list(existing_profile))
-                        if saved_cookies:
+                        if opened_temp_tab or not str(getattr(page, "url", "") or "").startswith(target_url):
+                            page.goto(target_url, wait_until="domcontentloaded", timeout=35_000)
+                        captured_cookies, client_cfg = _poll_google_recorder_session(
+                            context,
+                            page,
+                            authuser=int(authuser),
+                            headless=False,
+                            timeout_seconds=timeout_seconds,
+                        )
+                        auth_source = "live_browser_cdp"
+                    finally:
+                        if page is not None and opened_temp_tab:
                             try:
-                                context.add_cookies(saved_cookies)
+                                other_pages = [
+                                    pg
+                                    for pg in (getattr(context, "pages", []) or [])
+                                    if pg is not page and str(getattr(pg, "url", "") or "") != "about:blank"
+                                ]
+                                if other_pages or not getattr(context, "pages", None):
+                                    page.close()
+                                else:
+                                    page.goto(CANONICAL_DASHBOARD_URL, wait_until="domcontentloaded", timeout=10_000)
                             except Exception:
                                 pass
-                    page = context.pages[0] if context.pages else context.new_page()
-                    page.goto(target_url, wait_until="domcontentloaded", timeout=35_000)
-                    captured_cookies, client_cfg = _poll_google_recorder_session(
-                        context,
-                        page,
-                        authuser=int(authuser),
-                        headless=bool(headless),
-                        timeout_seconds=timeout_seconds,
-                    )
-                finally:
-                    context.close()
+                        try:
+                            cdp_browser.close()
+                        except Exception:
+                            pass
+                else:
+                    launch_kwargs: dict[str, Any] = {
+                        "user_data_dir": str(profile_dir),
+                        "headless": bool(headless),
+                        "ignore_default_args": ["--enable-automation", "--no-sandbox"],
+                    }
+                    if channel:
+                        launch_kwargs["channel"] = channel
+                    elif browser_path and Path(browser_path).is_file():
+                        launch_kwargs["executable_path"] = browser_path
+                    try:
+                        context = p.chromium.launch_persistent_context(**launch_kwargs)
+                    except Exception:
+                        launch_kwargs.pop("channel", None)
+                        launch_kwargs.pop("executable_path", None)
+                        context = p.chromium.launch_persistent_context(**launch_kwargs)
+
+                    try:
+                        # Hydrate saved encrypted cookies for headless refresh (including live-CDP-captured accounts)
+                        if headless and existing_profile is not None:
+                            saved_cookies = _sanitize_playwright_cookies(store.load_cookies_list(existing_profile))
+                            if saved_cookies:
+                                try:
+                                    context.add_cookies(saved_cookies)
+                                except Exception:
+                                    pass
+                        page = context.pages[0] if context.pages else context.new_page()
+                        page.goto(target_url, wait_until="domcontentloaded", timeout=35_000)
+                        captured_cookies, client_cfg = _poll_google_recorder_session(
+                            context,
+                            page,
+                            authuser=int(authuser),
+                            headless=bool(headless),
+                            timeout_seconds=timeout_seconds,
+                        )
+                    finally:
+                        context.close()
     finally:
         try:
             lock_file.unlink(missing_ok=True)
@@ -1647,6 +1792,10 @@ def browser_login_and_capture(
     merged_extra = dict(existing_profile.extra) if (existing_profile and isinstance(existing_profile.extra, dict)) else {}
     merged_extra["browser"] = chosen_browser["id"]
     merged_extra["auth_source"] = auth_source
+    if bridge_session_meta and bridge_session_meta.get("profile_directory"):
+        merged_extra["chrome_profile_directory"] = str(bridge_session_meta["profile_directory"])
+    elif saved_chrome_prof:
+        merged_extra["chrome_profile_directory"] = saved_chrome_prof
     profile = AccountProfile(
         alias=final_alias,
         email=str(client_cfg.get("email", "")),

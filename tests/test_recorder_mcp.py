@@ -800,6 +800,29 @@ class TestMCPToolSurface(unittest.TestCase):
                 self.assertIn("windows_git_setup", res["install_commands"])
                 self.assertIn("posix_git_setup", res["install_commands"])
 
+    def test_twin_bridge_silent_cookie_capture(self) -> None:
+        from recorder_mcp.auth import AccountStore, browser_login_and_capture
+
+        with tempfile.TemporaryDirectory() as td:
+            store = AccountStore(config_dir=Path(td))
+            fake_cookies = [
+                {"name": "SAPISID", "value": "rec-sap", "domain": ".google.com", "path": "/", "secure": True},
+                {"name": "SID", "value": "rec-sid", "domain": ".google.com", "path": "/", "secure": True},
+            ]
+            with patch(
+                "recorder_mcp.twin_bridge_client.ensure_twin_bridge_session",
+                return_value={"session_id": "rec-s1", "browser": "chrome", "profile_directory": "Default"},
+            ), patch(
+                "recorder_mcp.twin_bridge_client.TwinBridgeClient.get_cookies",
+                return_value=fake_cookies,
+            ), patch(
+                "recorder_mcp.auth.fetch_client_config",
+                return_value={"email": "jane@example.com", "apiKey": "k1", "firstPartyApiUrl": "https://pixelrecorder-pa.clients6.google.com", "fileDownloadUrl": "https://recorder.google.com"},
+            ), patch("recorder_mcp.auth.fetch_and_cache_account_avatar"):
+                res = browser_login_and_capture(store, alias="rec_tb", headless=False)
+                self.assertEqual(res["auth_source"], "twin_bridge")
+                self.assertEqual(res["account"]["email"], "jane@example.com")
+
 
 if __name__ == "__main__":
     unittest.main()
