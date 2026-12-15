@@ -1697,6 +1697,7 @@ def browser_login_and_capture(
                 TwinBridgeInstalledButUnavailableError,
                 TwinBridgeUnavailableError,
                 ensure_twin_bridge_session,
+                get_twin_bridge_status,
             )
 
             tb_sess = ensure_twin_bridge_session(
@@ -1708,20 +1709,37 @@ def browser_login_and_capture(
                 wake_if_closed=not headless,
                 raise_if_installed=not headless,
             )
+            rec_domains = [
+                "recorder.google.com",
+                "pixelrecorder-pa.clients6.google.com",
+                "google.com",
+                "accounts.google.com",
+            ]
+            # Build ordered candidate sessions: matched session first, then any other live sse_connected
+            # sessions (handles Chrome profiles whose TWiN Bridge extension reports profile_directory="").
+            candidate_sessions: list[dict[str, Any]] = []
             if tb_sess is not None:
+                candidate_sessions.append(tb_sess)
+            if expected_email:
+                try:
+                    st_all = get_twin_bridge_status(browser_id=bid_str or None, timeout=1.0)
+                    seen_sids = {str(s.get("session_id") or "") for s in candidate_sessions}
+                    for s_item in (st_all.get("sessions") or []):
+                        sid_i = str(s_item.get("session_id") or "")
+                        if sid_i and sid_i not in seen_sids and s_item.get("sse_connected"):
+                            candidate_sessions.append(s_item)
+                            seen_sids.add(sid_i)
+                except Exception:
+                    pass
+
+            for cand_sess in candidate_sessions:
                 tb_client = TwinBridgeClient(
                     mcp_id="roshi-recorder-mcp",
-                    session_id=str(tb_sess.get("session_id") or ""),
-                    browser_id=str(tb_sess.get("browser") or bid_str),
-                    profile_directory=str(tb_sess.get("profile_directory") or saved_chrome_prof or ""),
+                    session_id=str(cand_sess.get("session_id") or ""),
+                    browser_id=str(cand_sess.get("browser") or bid_str),
+                    profile_directory=str(cand_sess.get("profile_directory") or saved_chrome_prof or ""),
                     account_hint=acct_hint,
                 )
-                rec_domains = [
-                    "recorder.google.com",
-                    "pixelrecorder-pa.clients6.google.com",
-                    "google.com",
-                    "accounts.google.com",
-                ]
                 silent_cookies = tb_client.get_cookies(domains=rec_domains)
                 cmap = {c["name"]: c["value"] for c in silent_cookies if c.get("name")}
                 if any(k in cmap for k in SAPISID_COOKIE_NAMES):
@@ -1736,9 +1754,18 @@ def browser_login_and_capture(
                         client_cfg = cfg_probe
                         resolved_authuser = matched_au
                         auth_source = "twin_bridge"
-                        bridge_session_meta = tb_sess
+                        bridge_session_meta = cand_sess
+                        break
 
-                if (not client_cfg or not captured_cookies) and not headless:
+            if tb_sess is not None and (not client_cfg or not captured_cookies) and not headless:
+                tb_client = TwinBridgeClient(
+                    mcp_id="roshi-recorder-mcp",
+                    session_id=str(tb_sess.get("session_id") or ""),
+                    browser_id=str(tb_sess.get("browser") or bid_str),
+                    profile_directory=str(tb_sess.get("profile_directory") or saved_chrome_prof or ""),
+                    account_hint=acct_hint,
+                )
+                if True:
                     _ctx, tb_page, opened_new = tb_client.open_context_and_page(
                         target_url,
                         match_prefixes=[RECORDER_ORIGIN],
