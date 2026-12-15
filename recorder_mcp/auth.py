@@ -965,6 +965,36 @@ def is_account_email_mismatch(
     return expected != actual
 
 
+def _resolve_chrome_profile_for_email(expected_email: str, saved_chrome_prof: str = "") -> str:
+    """Resolve the Chrome profile directory matching `expected_email` via Chrome Local State, falling back to `saved_chrome_prof`."""
+    exp = str(expected_email or "").strip().lower()
+    if exp:
+        ls_candidates: list[Path] = []
+        if os.name == "nt":
+            la = os.environ.get("LOCALAPPDATA") or ""
+            if la:
+                ls_candidates.append(Path(la) / "Google" / "Chrome" / "User Data" / "Local State")
+        elif sys.platform == "darwin":
+            ls_candidates.append(Path.home() / "Library" / "Application Support" / "Google" / "Chrome" / "Local State")
+        else:
+            ls_candidates.append(Path.home() / ".config" / "google-chrome" / "Local State")
+        for ls_path in ls_candidates:
+            if not ls_path.is_file():
+                continue
+            try:
+                data = json.loads(ls_path.read_text(encoding="utf-8"))
+                cache = (data.get("profile") or {}).get("info_cache") or {}
+                for pdir, info in cache.items():
+                    if not isinstance(info, dict):
+                        continue
+                    uname = str(info.get("user_name") or "").strip().lower()
+                    if uname == exp:
+                        return str(pdir)
+            except Exception:
+                continue
+    return str(saved_chrome_prof or "").strip()
+
+
 def _probe_matching_authuser(
     cookies: list[dict[str, Any]] | dict[str, str],
     *,
@@ -1650,10 +1680,11 @@ def browser_login_and_capture(
     bridge_session_meta: dict[str, Any] | None = None
 
     bid_str = str(chosen_browser.get("id") or "")
-    saved_chrome_prof = (
+    saved_chrome_prof = _resolve_chrome_profile_for_email(
+        expected_email,
         str(existing_profile.extra.get("chrome_profile_directory") or "").strip()
         if (existing_profile and isinstance(existing_profile.extra, dict))
-        else ""
+        else "",
     )
     acct_hint = expected_email or (existing_profile.email if existing_profile and existing_profile.email else "") or (alias or "")
 
