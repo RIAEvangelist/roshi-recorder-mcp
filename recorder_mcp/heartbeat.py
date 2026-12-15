@@ -26,7 +26,9 @@ from typing import Any
 from .auth import (
     AccountStore,
     browser_login_and_capture,
+    expected_email_for_profile,
     fetch_client_config_with_cookies,
+    is_account_email_mismatch,
     probe_recorder_reachability,
 )
 
@@ -98,9 +100,38 @@ def check_account_session(
         cfg, updated_cookies = fetch_client_config_with_cookies(
             cookies_list, authuser=profile.authuser, timeout=15.0
         )
+        actual_email = str(cfg.get("email") or "").strip()
+        expected_email = expected_email_for_profile(profile)
+        if is_account_email_mismatch(profile, actual_email):
+            reason = (
+                f"Session cookies belong to {actual_email!r}, expected {expected_email!r}; "
+                "refusing to sync or overwrite account."
+            )
+            alerted = False
+            if notify_on_reauth:
+                now_ts = time.time()
+                last_ts = (last_alert_map or {}).get(profile.alias, 0.0)
+                if (now_ts - last_ts) >= REAUTH_ALERT_COOLDOWN_SECONDS:
+                    alerted = _post_agent_board_reauth_alert(profile.alias, expected_email or profile.email, reason)
+                    if last_alert_map is not None and alerted:
+                        last_alert_map[profile.alias] = now_ts
+            return {
+                "alias": profile.alias,
+                "email": expected_email or profile.email,
+                "actual_email": actual_email,
+                "status": "account_mismatch",
+                "reason": reason,
+                "checked_at": now,
+                "reauth_required": True,
+                "board_alert_sent": alerted,
+            }
+
         if updated_cookies:
             store.save_cookies(profile, updated_cookies)
-        profile.email = str(cfg.get("email", profile.email))
+        profile.email = actual_email or profile.email
+        if expected_email or actual_email:
+            profile.extra = dict(profile.extra) if isinstance(profile.extra, dict) else {}
+            profile.extra.setdefault("expected_email", (expected_email or actual_email).lower())
         profile.api_key = str(cfg.get("apiKey", profile.api_key))
         profile.first_party_api_url = str(cfg.get("firstPartyApiUrl", profile.first_party_api_url))
         profile.file_download_url = str(cfg.get("fileDownloadUrl", profile.file_download_url))

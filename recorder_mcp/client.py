@@ -182,14 +182,26 @@ class RecorderClient:
     # ------------------------------------------------------------------
 
     def verify_session(self, account: str | None = None) -> dict[str, Any]:
+        from .auth import expected_email_for_profile, is_account_email_mismatch
+
         profile = self._resolve_profile(account)
         cookies_list = self.store.load_cookies_list(profile)
         cfg, updated = fetch_client_config_with_cookies(
             cookies_list, authuser=profile.authuser, timeout=self.timeout
         )
+        actual_email = str(cfg.get("email") or "").strip()
+        expected_email = expected_email_for_profile(profile)
+        if is_account_email_mismatch(profile, actual_email):
+            raise PermissionError(
+                f"Account email mismatch for {profile.alias!r}: session belongs to {actual_email!r}, "
+                f"expected {expected_email!r}. Reconnect this account in its own browser profile."
+            )
         if updated:
             self.store.save_cookies(profile, updated)
-        profile.email = str(cfg.get("email", profile.email))
+        profile.email = actual_email or profile.email
+        if expected_email or actual_email:
+            profile.extra = dict(profile.extra) if isinstance(profile.extra, dict) else {}
+            profile.extra.setdefault("expected_email", (expected_email or actual_email).lower())
         profile.api_key = str(cfg.get("apiKey", profile.api_key))
         profile.first_party_api_url = str(cfg.get("firstPartyApiUrl", profile.first_party_api_url))
         profile.file_download_url = str(cfg.get("fileDownloadUrl", profile.file_download_url))

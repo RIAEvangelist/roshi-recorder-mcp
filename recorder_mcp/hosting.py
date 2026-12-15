@@ -288,6 +288,9 @@ def _default_config() -> dict[str, Any]:
         "mcp_http_port": DEFAULT_MCP_HTTP_PORT,
         "require_auth": True,
         "bearer_token": "",
+        "watcher_enabled": False,
+        "watcher_poll_interval_seconds": 3600.0,
+        "watcher_account": "",
         "updated_at": "",
     }
 
@@ -310,6 +313,13 @@ def _normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         base["mcp_http_port"] = DEFAULT_MCP_HTTP_PORT
     base["require_auth"] = bool(raw.get("require_auth", True))
     base["bearer_token"] = str(raw.get("bearer_token") or "").strip()
+    base["watcher_enabled"] = bool(raw.get("watcher_enabled", False))
+    try:
+        iv = float(raw.get("watcher_poll_interval_seconds", 3600.0))
+        base["watcher_poll_interval_seconds"] = max(5.0, iv)
+    except (TypeError, ValueError):
+        base["watcher_poll_interval_seconds"] = 3600.0
+    base["watcher_account"] = str(raw.get("watcher_account") or "").strip()
     base["updated_at"] = str(raw.get("updated_at") or "").strip()
     return base
 
@@ -1686,20 +1696,29 @@ class HostingManager:
                 next_poll_in = interval
         wst["next_poll_in_seconds"] = next_poll_in
 
+        from .auth import expected_email_for_profile, is_account_email_mismatch
+
         connected: list[dict[str, Any]] = []
         connected_keys: set[str] = set()
         for prof in store.list_accounts():
             safe = _safe_account_entry(prof)
+            expected_em = expected_email_for_profile(prof)
+            mismatched = is_account_email_mismatch(prof, prof.email)
+            safe["expected_email"] = expected_em or safe.get("email", "")
+            safe["email_mismatch"] = mismatched
             alias_low = safe["alias"].lower()
             email_low = str(safe.get("email") or "").lower()
-            local_part = email_low.split("@", 1)[0] if "@" in email_low else ""
+            exp_low = expected_em.lower()
+            local_part = exp_low.split("@", 1)[0] if "@" in exp_low else (email_low.split("@", 1)[0] if "@" in email_low else "")
             connected_keys.add(alias_low)
-            if email_low:
+            if exp_low:
+                connected_keys.add(exp_low)
+            elif email_low:
                 connected_keys.add(email_low)
             if local_part:
                 connected_keys.add(local_part)
             matched_count = 0
-            for key_cand in {alias_low, email_low, local_part}:
+            for key_cand in {alias_low, exp_low or email_low, local_part}:
                 if key_cand and key_cand in count_map:
                     matched_count += int(count_map[key_cand]["count"])
             has_matching_rule = any(
@@ -1710,19 +1729,27 @@ class HostingManager:
             )
             hb_info = hb_accounts.get(safe["alias"]) if isinstance(hb_accounts, dict) else None
             safe["vault_recording_count"] = matched_count
-            safe["auto_sync_configured"] = bool(safe.get("has_cookies"))
-            safe["auto_sync_live"] = bool(wst.get("running") and safe.get("has_cookies") and (has_matching_rule or not rules))
+            safe["auto_sync_configured"] = bool(safe.get("has_cookies") and not mismatched)
+            safe["auto_sync_live"] = bool(wst.get("running") and safe.get("has_cookies") and not mismatched and (has_matching_rule or not rules))
             safe["tracked_remote_count"] = int(wst.get("tracked_accounts", {}).get(safe["alias"], 0))
             safe["is_syncing"] = bool(sync_running and (sync_acct in ("all", alias_low)))
-            safe["session_health"] = (
-                {
-                    "status": str(hb_info.get("status") or "healthy"),
-                    "checked_at": str(hb_info.get("checked_at") or ""),
-                    "reauth_required": bool(hb_info.get("reauth_required")),
+            if mismatched:
+                safe["session_health"] = {
+                    "status": "account_mismatch",
+                    "checked_at": str((hb_info or {}).get("checked_at") or safe.get("last_verified_at", "")),
+                    "reauth_required": True,
+                    "reason": f"Signed in as {safe.get('email')}, expected {expected_em} — reconnect in Chrome",
                 }
-                if isinstance(hb_info, dict)
-                else {"status": "ready" if safe.get("has_cookies") else "unauthenticated", "checked_at": safe.get("last_verified_at", ""), "reauth_required": False}
-            )
+            else:
+                safe["session_health"] = (
+                    {
+                        "status": str(hb_info.get("status") or "healthy"),
+                        "checked_at": str(hb_info.get("checked_at") or ""),
+                        "reauth_required": bool(hb_info.get("reauth_required")),
+                    }
+                    if isinstance(hb_info, dict)
+                    else {"status": "ready" if safe.get("has_cookies") else "unauthenticated", "checked_at": safe.get("last_verified_at", ""), "reauth_required": False}
+                )
             connected.append(safe)
 
         vault_only = [
@@ -1771,6 +1798,11 @@ class HostingManager:
             if watcher.status().get("running") and abs(float(watcher.status().get("poll_interval_seconds", 0)) - interval) > 0.5:
                 watcher.stop()
             watcher.start(poll_interval_seconds=interval, account=acct)
+            cfg = self.load_config()
+            cfg["watcher_enabled"] = True
+            cfg["watcher_poll_interval_seconds"] = max(5.0, interval)
+            cfg["watcher_account"] = acct or ""
+            self.save_config(cfg)
             iv_sec = int(max(5, interval))
             if iv_sec >= 3600 and iv_sec % 3600 == 0:
                 iv_label = f"{iv_sec // 3600}h"
@@ -1780,17 +1812,20 @@ class HostingManager:
                 iv_label = f"{iv_sec}s"
             self._record_activity(
                 "watcher",
-                "Live Auto-Sync started",
+                "Live Auto-Sync started (persisted)",
                 account=acct or "all accounts",
-                detail=f"Polling every {iv_label} for new or updated recordings",
+                detail=f"Polling every {iv_label} for new or updated recordings (auto-resumes on restart)",
                 status="live",
             )
             res = self.watcher_overview_payload()
-            res["message"] = f"Live auto-sync watcher started (polling every {iv_label})."
+            res["message"] = f"Live auto-sync watcher started (polling every {iv_label}, persisted across restarts)."
             return res
 
         if action == "stop":
             watcher.stop()
+            cfg = self.load_config()
+            cfg["watcher_enabled"] = False
+            self.save_config(cfg)
             self._record_activity(
                 "watcher",
                 "Live Auto-Sync paused",
@@ -3289,6 +3324,7 @@ class HostingManager:
                 sync_server_manager(cfg, port_override=actual_port, async_call=True)
 
             self._start_heartbeat()
+            self._restore_watcher_if_enabled()
 
             if background:
                 t = threading.Thread(
@@ -3325,6 +3361,43 @@ class HostingManager:
     def _start_heartbeat(self) -> None:
         try:
             self._ensure_heartbeat().start()
+        except Exception:
+            pass
+
+    def _restore_watcher_if_enabled(self) -> None:
+        """Auto-resume Live Auto-Sync Watcher on server startup when persisted as enabled."""
+        try:
+            cfg = self.load_config()
+            if not cfg.get("watcher_enabled"):
+                return
+            watcher = self._ensure_watcher()
+            interval = max(5.0, float(cfg.get("watcher_poll_interval_seconds") or 3600.0))
+            acct = str(cfg.get("watcher_account") or "").strip() or None
+            existing = [
+                r for r in watcher.list_rules()
+                if r.get("enabled", True) and r.get("action") in ("sync", "transcribe")
+            ]
+            if not existing:
+                watcher.add_rule(
+                    name="Auto-sync new recordings",
+                    action="sync",
+                    event_types=["recording_added", "recording_updated"],
+                    account=acct,
+                    cooldown_seconds=5.0,
+                    enabled=True,
+                )
+            watcher.start(
+                poll_interval_seconds=interval,
+                account=acct,
+                initial_delay_seconds=8.0,
+            )
+            self._record_activity(
+                "watcher",
+                "Live Auto-Sync auto-resumed on startup",
+                account=acct or "all accounts",
+                detail=f"Restored persisted polling interval ({int(interval)}s)",
+                status="live",
+            )
         except Exception:
             pass
 

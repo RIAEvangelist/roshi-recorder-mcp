@@ -231,14 +231,32 @@ class RecorderWatchEngine:
         if not accounts_to_check:
             raise LookupError("No Google Recorder accounts connected.")
 
+        from .auth import expected_email_for_profile, is_account_email_mismatch
+
         events: list[dict[str, Any]] = []
+        account_errors: dict[str, str] = {}
+        checked_aliases: list[str] = []
         now = _now_iso()
 
         for profile in accounts_to_check:
             if self.policy.is_account_ignored(profile.alias) or self.policy.is_account_ignored(profile.email):
                 continue
 
-            cloud = self.client.list_recordings(account=profile.alias, fetch_all=True)
+            if is_account_email_mismatch(profile, profile.email):
+                expected = expected_email_for_profile(profile)
+                account_errors[profile.alias] = (
+                    f"Account email mismatch: stored session is {profile.email!r}, expected {expected!r}. "
+                    "Skipping poll to protect vault integrity; reconnect this account."
+                )
+                continue
+
+            try:
+                cloud = self.client.list_recordings(account=profile.alias, fetch_all=True)
+            except Exception as exc:
+                account_errors[profile.alias] = f"{type(exc).__name__}: {str(exc)[:200]}"
+                continue
+
+            checked_aliases.append(profile.alias)
             current_map: dict[str, dict[str, Any]] = {}
             for rec in cloud["recordings"]:
                 rid = rec.get("recording_id")
@@ -323,7 +341,8 @@ class RecorderWatchEngine:
 
         return {
             "checked_at": now,
-            "accounts_checked": [p.alias for p in accounts_to_check],
+            "accounts_checked": checked_aliases,
+            "account_errors": account_errors,
             "event_count": len(events),
             "events": events,
         }
@@ -565,13 +584,22 @@ class RecorderWatchEngine:
     # Background Daemon
     # ------------------------------------------------------------------
 
-    def start(self, *, poll_interval_seconds: float = 30.0, account: str | None = None) -> dict[str, Any]:
+    def start(
+        self,
+        *,
+        poll_interval_seconds: float = 30.0,
+        account: str | None = None,
+        initial_delay_seconds: float = 0.0,
+    ) -> dict[str, Any]:
         if self._thread and self._thread.is_alive():
             return self.status()
         self._poll_interval = max(5.0, float(poll_interval_seconds))
         self._stop_event.clear()
+        init_delay = max(0.0, float(initial_delay_seconds))
 
         def _loop() -> None:
+            if init_delay > 0.0 and self._stop_event.wait(init_delay):
+                return
             while not self._stop_event.is_set():
                 try:
                     self.run_once(account=account, dry_run=False, seed_if_empty=True)

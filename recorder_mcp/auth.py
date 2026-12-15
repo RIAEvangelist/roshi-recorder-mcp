@@ -918,6 +918,91 @@ class AccountProfile:
         }
 
 
+_ALIAS_EMAIL_RE = re.compile(r"^([A-Za-z0-9.+-]+)_([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$")
+
+
+def expected_email_for_profile(
+    profile: AccountProfile | None = None,
+    *,
+    alias: str | None = None,
+) -> str:
+    """Return the canonical expected email for an account profile or alias, if determinable.
+
+    Priority:
+    1. Explicit `profile.extra['expected_email']` (immutable identity anchor)
+    2. Email encoded directly in `alias` / `profile.alias` (e.g. `user_gmail.com` -> `user@gmail.com`)
+    3. `profile.email`
+    """
+    if profile is not None and isinstance(profile.extra, dict):
+        anchored = str(profile.extra.get("expected_email") or "").strip().lower()
+        if "@" in anchored:
+            return anchored
+    for cand in (alias, profile.alias if profile is not None else ""):
+        raw = str(cand or "").strip()
+        if not raw:
+            continue
+        if "@" in raw and "." in raw.split("@", 1)[1]:
+            return raw.lower()
+        m = _ALIAS_EMAIL_RE.match(raw)
+        if m:
+            return f"{m.group(1)}@{m.group(2)}".lower()
+    if profile is not None and profile.email and "@" in profile.email:
+        return profile.email.strip().lower()
+    return ""
+
+
+def is_account_email_mismatch(
+    profile: AccountProfile | None,
+    actual_email: str | None,
+    *,
+    alias: str | None = None,
+) -> bool:
+    """Return True if `actual_email` belongs to a different Google account than expected."""
+    expected = expected_email_for_profile(profile, alias=alias)
+    actual = str(actual_email or "").strip().lower()
+    if not expected or not actual:
+        return False
+    return expected != actual
+
+
+def _probe_matching_authuser(
+    cookies: list[dict[str, Any]] | dict[str, str],
+    *,
+    expected_email: str = "",
+    preferred_authuser: int = 0,
+    timeout: float = 15.0,
+) -> tuple[dict[str, Any] | None, int]:
+    """Probe `fetch_client_config`, scanning Google multi-login `authuser=0..7` if needed to match `expected_email`.
+
+    Returns `(cfg, matched_authuser)` or `(None, preferred_authuser)` if no matching account is signed in.
+    """
+    exp = str(expected_email or "").strip().lower()
+    pref = int(preferred_authuser or 0)
+    try:
+        cfg = fetch_client_config(cookies, authuser=pref, timeout=timeout)
+        got = str(cfg.get("email") or "").strip().lower()
+        if got and (not exp or got == exp):
+            return cfg, pref
+    except Exception:
+        cfg = None
+
+    if not exp:
+        return (cfg if (isinstance(cfg, dict) and cfg.get("email")) else None), pref
+
+    # Scan other Google multi-login authuser slots inside the same browser profile!
+    for candidate_au in range(8):
+        if candidate_au == pref:
+            continue
+        try:
+            cand_cfg = fetch_client_config(cookies, authuser=candidate_au, timeout=min(timeout, 8.0))
+            got = str(cand_cfg.get("email") or "").strip().lower()
+            if got == exp:
+                return cand_cfg, candidate_au
+        except Exception:
+            continue
+    return None, pref
+
+
 class AccountStore:
     """Manages one or more Google Recorder account profiles & cookies."""
 
@@ -1528,12 +1613,18 @@ def browser_login_and_capture(
     browser_path = chosen_browser.get("executable_path")
 
     slug = existing_profile.alias if existing_profile else slugify_account(alias or f"account_{authuser}")
+    expected_email = expected_email_for_profile(existing_profile, alias=alias)
     acct_dir = store.accounts_dir / slug
-    profile_dir = (
+    raw_profile_dir = (
         Path(existing_profile.profile_dir)
         if (existing_profile and existing_profile.profile_dir)
         else (acct_dir / "browser_profile")
     )
+    # Prevent cross-account browser_profile sharing (e.g. legacy accounts pointing at account_0/browser_profile)
+    if existing_profile and raw_profile_dir.parent.name.lower() != slug.lower() and slug.lower() != "account_0":
+        profile_dir = acct_dir / "browser_profile"
+    else:
+        profile_dir = raw_profile_dir
     profile_dir.mkdir(parents=True, exist_ok=True)
     lock_file = acct_dir / ".refresh.lock"
     # Cross-process per-account lock so heartbeat & agent refresh never collide on the same profile
@@ -1551,7 +1642,8 @@ def browser_login_and_capture(
     except OSError:
         pass
 
-    target_url = f"{RECORDER_ORIGIN}/?authuser={int(authuser)}" if int(authuser) else f"{RECORDER_ORIGIN}/"
+    resolved_authuser = int(authuser)
+    target_url = f"{RECORDER_ORIGIN}/?authuser={resolved_authuser}" if resolved_authuser else f"{RECORDER_ORIGIN}/"
     captured_cookies: list[dict[str, Any]] = []
     client_cfg: dict[str, Any] | None = None
     auth_source = "isolated_profile"
@@ -1563,9 +1655,10 @@ def browser_login_and_capture(
         if (existing_profile and isinstance(existing_profile.extra, dict))
         else ""
     )
-    acct_hint = (existing_profile.email if existing_profile and existing_profile.email else "") or (alias or "")
+    acct_hint = expected_email or (existing_profile.email if existing_profile and existing_profile.email else "") or (alias or "")
 
-    # Primary zero-prompt path: TWiN's Bridge MV3 extension (silent cookie hydration first)
+    # Primary zero-prompt path: TWiN's Bridge MV3 extension (silent cookie hydration first).
+    # Never accept cookies for a DIFFERENT Google account than `expected_email`!
     if use_live_browser is not False:
         try:
             from .twin_bridge_client import (
@@ -1581,8 +1674,8 @@ def browser_login_and_capture(
                 profile_directory=saved_chrome_prof or None,
                 account_hint=acct_hint or None,
                 mcp_id="roshi-recorder-mcp",
-                wake_if_closed=True,
-                raise_if_installed=True,
+                wake_if_closed=not headless,
+                raise_if_installed=not headless,
             )
             if tb_sess is not None:
                 tb_client = TwinBridgeClient(
@@ -1601,15 +1694,18 @@ def browser_login_and_capture(
                 silent_cookies = tb_client.get_cookies(domains=rec_domains)
                 cmap = {c["name"]: c["value"] for c in silent_cookies if c.get("name")}
                 if any(k in cmap for k in SAPISID_COOKIE_NAMES):
-                    try:
-                        cfg_probe = fetch_client_config(silent_cookies, authuser=authuser, timeout=15.0)
-                        if cfg_probe.get("email"):
-                            captured_cookies = silent_cookies
-                            client_cfg = cfg_probe
-                            auth_source = "twin_bridge"
-                            bridge_session_meta = tb_sess
-                    except Exception:
-                        pass
+                    cfg_probe, matched_au = _probe_matching_authuser(
+                        silent_cookies,
+                        expected_email=expected_email,
+                        preferred_authuser=resolved_authuser,
+                        timeout=15.0,
+                    )
+                    if cfg_probe and cfg_probe.get("email"):
+                        captured_cookies = silent_cookies
+                        client_cfg = cfg_probe
+                        resolved_authuser = matched_au
+                        auth_source = "twin_bridge"
+                        bridge_session_meta = tb_sess
 
                 if (not client_cfg or not captured_cookies) and not headless:
                     _ctx, tb_page, opened_new = tb_client.open_context_and_page(
@@ -1617,7 +1713,11 @@ def browser_login_and_capture(
                         match_prefixes=[RECORDER_ORIGIN],
                         activate=True,
                         service_name="Roshi Recorder",
-                        status_text="Waiting for Google Recorder sign-in…",
+                        status_text=(
+                            f"Sign in to {expected_email} in Google Recorder…"
+                            if expected_email
+                            else "Waiting for Google Recorder sign-in…"
+                        ),
                     )
                     try:
                         deadline = time.time() + max(10, int(timeout_seconds))
@@ -1625,18 +1725,21 @@ def browser_login_and_capture(
                             c_list = tb_client.get_cookies(domains=rec_domains)
                             c_map = {c["name"]: c["value"] for c in c_list if c.get("name")}
                             if any(k in c_map for k in SAPISID_COOKIE_NAMES):
-                                try:
-                                    cfg_probe = fetch_client_config(c_list, authuser=authuser, timeout=15.0)
-                                    if cfg_probe.get("email"):
-                                        tb_page.set_indicator("Verified! Capturing session…", mode="active", service_name="Roshi Recorder")
-                                        tb_page.wait_for_timeout(900)
-                                        captured_cookies = tb_client.get_cookies(domains=rec_domains)
-                                        client_cfg = cfg_probe
-                                        auth_source = "twin_bridge"
-                                        bridge_session_meta = tb_sess
-                                        break
-                                except Exception:
-                                    pass
+                                cfg_probe, matched_au = _probe_matching_authuser(
+                                    c_list,
+                                    expected_email=expected_email,
+                                    preferred_authuser=resolved_authuser,
+                                    timeout=15.0,
+                                )
+                                if cfg_probe and cfg_probe.get("email"):
+                                    tb_page.set_indicator("Verified! Capturing session…", mode="active", service_name="Roshi Recorder")
+                                    tb_page.wait_for_timeout(900)
+                                    captured_cookies = tb_client.get_cookies(domains=rec_domains)
+                                    client_cfg = cfg_probe
+                                    resolved_authuser = matched_au
+                                    auth_source = "twin_bridge"
+                                    bridge_session_meta = tb_sess
+                                    break
                             tb_page.wait_for_timeout(1200)
                     finally:
                         tb_page.clear_indicator()
@@ -1791,19 +1894,39 @@ def browser_login_and_capture(
             f"{timeout_seconds}s. Run `connect_account(alias={slug!r}, headless=False)` to sign in."
         )
 
+    actual_email = str(client_cfg.get("email") or "").strip()
+    if expected_email and actual_email and actual_email.lower() != expected_email.lower():
+        # One last check in case the matching account lives under a different Google multi-login slot
+        matched_cfg, matched_au = _probe_matching_authuser(
+            captured_cookies,
+            expected_email=expected_email,
+            preferred_authuser=resolved_authuser,
+            timeout=15.0,
+        )
+        if matched_cfg and str(matched_cfg.get("email") or "").strip().lower() == expected_email.lower():
+            client_cfg = matched_cfg
+            resolved_authuser = matched_au
+            actual_email = str(matched_cfg.get("email") or "").strip()
+        else:
+            raise PermissionError(
+                f"Account email mismatch for {slug!r}: expected {expected_email!r}, "
+                f"but browser session returned {actual_email!r}. Refusing to overwrite cookies."
+            )
+
     final_alias = existing_profile.alias if existing_profile else (alias or slugify_account(client_cfg["email"]))
     now_iso = _now_iso()
     merged_extra = dict(existing_profile.extra) if (existing_profile and isinstance(existing_profile.extra, dict)) else {}
     merged_extra["browser"] = chosen_browser["id"]
     merged_extra["auth_source"] = auth_source
+    merged_extra["expected_email"] = (expected_email or actual_email).lower()
     if bridge_session_meta and bridge_session_meta.get("profile_directory"):
         merged_extra["chrome_profile_directory"] = str(bridge_session_meta["profile_directory"])
     elif saved_chrome_prof:
         merged_extra["chrome_profile_directory"] = saved_chrome_prof
     profile = AccountProfile(
         alias=final_alias,
-        email=str(client_cfg.get("email", "")),
-        authuser=int(authuser),
+        email=actual_email,
+        authuser=int(resolved_authuser),
         api_key=str(client_cfg.get("apiKey", DEFAULT_API_KEY)),
         first_party_api_url=str(client_cfg.get("firstPartyApiUrl", DEFAULT_FIRST_PARTY_API)),
         file_download_url=str(client_cfg.get("fileDownloadUrl", DEFAULT_FILE_DOWNLOAD_URL)),

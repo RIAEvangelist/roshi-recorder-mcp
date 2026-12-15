@@ -337,6 +337,14 @@ def sync_account(
     profile = client.store.get_account(account)
     if policy.is_account_ignored(profile.alias) or policy.is_account_ignored(profile.email):
         raise PermissionError(f"Account {profile.alias!r} is blocked by local privacy ignore policy.")
+    from .auth import expected_email_for_profile, is_account_email_mismatch
+
+    if is_account_email_mismatch(profile, profile.email):
+        expected_em = expected_email_for_profile(profile)
+        raise PermissionError(
+            f"Account email mismatch for {profile.alias!r}: stored session is {profile.email!r}, "
+            f"expected {expected_em!r}. Reconnect this account in its own browser session before syncing."
+        )
 
     def _emit(payload: dict[str, Any]) -> None:
         if progress_callback is not None:
@@ -591,9 +599,31 @@ def sync_all_accounts(
         if not (policy.is_account_ignored(acct.alias) or policy.is_account_ignored(acct.email))
     ]
     base_cb = kwargs.pop("progress_callback", None)
+    from .auth import expected_email_for_profile, is_account_email_mismatch
+
     results = []
     total_accts = len(eligible)
     for acct_idx, acct in enumerate(eligible, start=1):
+        if is_account_email_mismatch(acct, acct.email):
+            expected_em = expected_email_for_profile(acct)
+            results.append(
+                {
+                    "account": acct.alias,
+                    "account_email": expected_em or acct.email,
+                    "status": "account_mismatch",
+                    "error_count": 1,
+                    "errors": [
+                        {
+                            "stage": "auth_guard",
+                            "error": (
+                                f"Account email mismatch: stored cookies belong to {acct.email!r}, "
+                                f"expected {expected_em!r}. Reconnect this account before syncing."
+                            ),
+                        }
+                    ],
+                }
+            )
+            continue
         def _wrapped_cb(ev: dict[str, Any], _i: int = acct_idx) -> None:
             if base_cb is not None:
                 enriched = dict(ev)

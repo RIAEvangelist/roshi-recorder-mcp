@@ -1708,3 +1708,142 @@ def test_ai_modify_preview_and_apply(tmp_path: Path) -> None:
             assert code == 403
         finally:
             mgr.stop_server()
+
+
+def test_watcher_persists_across_restart_and_cross_account_email_guard(tmp_path: Path) -> None:
+    from recorder_mcp.client import RecorderClient
+    from recorder_mcp.heartbeat import check_account_session
+    from recorder_mcp.policy import PrivacyPolicy
+    from recorder_mcp.vault import RecordingsVault
+    from recorder_mcp.watcher import RecorderWatchEngine
+
+    state_dir = tmp_path / "state"
+    vault_dir = tmp_path / "vault"
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    store = auth.AccountStore(config_dir=state_dir)
+    alice = store.upsert_account(
+        auth.AccountProfile(alias="alice_example.com", email="alice@example.com", authuser=0),
+        make_default=True,
+    )
+    store.save_cookies(alice, [{"name": "SAPISID", "value": "alice_tok", "domain": ".google.com", "path": "/"}])
+
+    # Simulate Bob's account whose email was clobbered by Alice's session
+    bob = store.upsert_account(
+        auth.AccountProfile(alias="bob_example.com", email="alice@example.com", authuser=0),
+        make_default=False,
+    )
+    store.save_cookies(bob, [{"name": "SAPISID", "value": "wrong_tok", "domain": ".google.com", "path": "/"}])
+
+    # 1. Expected email & mismatch detection
+    assert auth.expected_email_for_profile(alice) == "alice@example.com"
+    assert auth.expected_email_for_profile(bob) == "bob@example.com"
+    assert auth.is_account_email_mismatch(alice, "alice@example.com") is False
+    assert auth.is_account_email_mismatch(bob, "alice@example.com") is True
+
+    # 2. Multi-login authuser scan finds Bob at authuser=2 and rejects when absent
+    def _fake_cfg_scan(cookies, authuser=0, timeout=15.0):
+        if authuser == 0:
+            return {"email": "alice@example.com", "apiKey": "k"}
+        if authuser == 2:
+            return {"email": "bob@example.com", "apiKey": "k"}
+        raise PermissionError("not signed in")
+
+    with patch.object(auth, "fetch_client_config", side_effect=_fake_cfg_scan):
+        cfg_found, au_found = auth._probe_matching_authuser(
+            [{"name": "SAPISID", "value": "multi"}],
+            expected_email="bob@example.com",
+            preferred_authuser=0,
+        )
+        assert cfg_found is not None and cfg_found["email"] == "bob@example.com"
+        assert au_found == 2
+
+        cfg_miss, _ = auth._probe_matching_authuser(
+            [{"name": "SAPISID", "value": "multi"}],
+            expected_email="carol@example.com",
+            preferred_authuser=0,
+        )
+        assert cfg_miss is None
+
+    # 3. Heartbeat refuses to overwrite cookies/email on mismatch and flags account_mismatch
+    with patch(
+        "recorder_mcp.heartbeat.fetch_client_config_with_cookies",
+        return_value=({"email": "alice@example.com", "apiKey": "k"}, [{"name": "SAPISID", "value": "new_alice"}]),
+    ):
+        hb_res = check_account_session(store, "bob_example.com", notify_on_reauth=False)
+        assert hb_res["status"] == "account_mismatch"
+        assert hb_res["reauth_required"] is True
+        assert hb_res["email"] == "bob@example.com"
+        assert hb_res["actual_email"] == "alice@example.com"
+        # Cookies were NOT overwritten with new_alice
+        saved_bob = {c["name"]: c["value"] for c in store.load_cookies_list(store.get_account("bob_example.com"))}
+        assert saved_bob["SAPISID"] == "wrong_tok"
+
+    # 4. Watcher skips mismatched Bob (protecting Bob's recordings) while still polling healthy Alice
+    pol = PrivacyPolicy(path=state_dir / "privacy_policy.json")
+    vault = RecordingsVault(vault_dir=vault_dir, policy=pol)
+    client = RecorderClient(store=store)
+    watch = RecorderWatchEngine(client=client, vault=vault, policy=pol, config_dir=state_dir)
+    polled_accounts: list[str] = []
+
+    def _fake_list_recs(*, account=None, fetch_all=False, **kw):
+        polled_accounts.append(str(account))
+        return {"recordings": [{"recording_id": "rec-alice-1", "title": "Alice Note", "created_at": "2026-12-14T00:00:00Z", "duration_seconds": 12.0, "labels": []}]}
+
+    with patch.object(client, "list_recordings", side_effect=_fake_list_recs):
+        diff = watch.check_changes(seed_if_empty=False, update_state=True)
+        assert polled_accounts == ["alice_example.com"]
+        assert "bob_example.com" in diff["account_errors"]
+        assert diff["event_count"] == 1
+
+    # 5. Live Auto-Sync state persists in hosting.json and auto-resumes across server restart!
+    mgr1 = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    with patch.object(hosting, "register_async"):
+        mgr1.start_server(port=0, background=True, sync_sm=False)
+        try:
+            p1 = mgr1.bound_port
+            assert p1 and p1 > 0
+
+            # Start Live Auto-Sync with 1800s interval -> persisted to hosting.json
+            code, wbody, _ = _http_call(
+                p1,
+                "/api/v1/watcher",
+                method="POST",
+                payload={"action": "start", "poll_interval_seconds": 1800, "ensure_auto_sync_rule": True},
+            )
+            assert code == 200
+            wdata = json.loads(wbody)
+            assert wdata["watcher"]["running"] is True
+            # Verify dashboard immediately surfaces Bob's mismatch & disables auto_sync_live for Bob
+            by_alias = {a["alias"]: a for a in wdata["connected_accounts"]}
+            assert by_alias["bob_example.com"]["email_mismatch"] is True
+            assert by_alias["bob_example.com"]["session_health"]["status"] == "account_mismatch"
+            assert by_alias["bob_example.com"]["auto_sync_live"] is False
+            assert by_alias["alice_example.com"]["auto_sync_live"] is True
+
+            cfg_saved = mgr1.load_config()
+            assert cfg_saved["watcher_enabled"] is True
+            assert cfg_saved["watcher_poll_interval_seconds"] == 1800.0
+        finally:
+            mgr1.stop_server()
+
+    # Simulate a full server restart with a brand-new HostingManager pointing at the same state_dir
+    mgr2 = hosting.HostingManager(state_dir=state_dir, vault_dir=vault_dir, status_provider=_fake_summary)
+    with patch.object(hosting, "register_async"):
+        mgr2.start_server(port=0, background=True, sync_sm=False)
+        try:
+            p2 = mgr2.bound_port
+            assert p2 and p2 > 0
+            code, wbody2, _ = _http_call(p2, "/api/v1/watcher")
+            assert code == 200
+            wdata2 = json.loads(wbody2)
+            assert wdata2["watcher"]["running"] is True
+            assert wdata2["watcher"]["poll_interval_seconds"] == 1800.0
+
+            # Explicit stop persists watcher_enabled=False
+            code, sbody, _ = _http_call(p2, "/api/v1/watcher", method="POST", payload={"action": "stop"})
+            assert code == 200
+            assert json.loads(sbody)["watcher"]["running"] is False
+            assert mgr2.load_config()["watcher_enabled"] is False
+        finally:
+            mgr2.stop_server()
