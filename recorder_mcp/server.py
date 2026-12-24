@@ -1526,9 +1526,11 @@ def manage_redaction_rules(
 @mcp.tool(
     title="Manage Watch & Trigger Rules",
     description=(
-        "Create, list, toggle, or delete declarative automation rules that watch Google Recorder for "
-        "`recording_added`, `recording_updated`, `recording_removed`, or `transcript_matched` events and "
-        "trigger `sync`, `transcribe` (local GPU Nemotron), `antigravity_task`, or `command` actions."
+        "Create, list, toggle, delete, or run a cheap metadata delta probe (`action='delta_probe'`) for "
+        "declarative automation rules that watch Google Recorder for `recording_added`, `recording_updated`, "
+        "`recording_removed`, or `transcript_matched` events and trigger `sync`, `transcribe` (local GPU Nemotron), "
+        "`antigravity_task`, or `command` actions. Supports optional Emissary `cadence` registration and "
+        "`auto_star` / refcounted auto-unstar of an Antigravity `conversation_id`."
     ),
     annotations=ToolAnnotations(
         title="Manage Watch & Trigger Rules",
@@ -1563,12 +1565,23 @@ def manage_watch_rules(
     transcribe_language: str | None = None,
     transcribe_label_style: str = "court_standard",
     enabled: bool = True,
+    cadence: bool | dict[str, Any] = False,
+    auto_star: bool = False,
+    conversation_id: str | None = None,
+    seed_if_empty: bool = False,
+    update_snapshots: bool = True,
 ) -> dict[str, Any]:
-    """List, add, toggle, or delete watch/trigger automation rules."""
+    """List, add, toggle, delete watch rules, or run a cheap `delta_probe`."""
     act = action.strip().lower()
     if act == "list":
         rules = watcher.list_rules()
         return {"count": len(rules), "rules": rules}
+    if act == "delta_probe":
+        return watcher.delta_probe(
+            account=account,
+            seed_if_empty=seed_if_empty,
+            update_snapshots=update_snapshots,
+        )
     if act == "add":
         if not rule_action:
             raise ValueError("action='add' requires `rule_action` ('sync'|'transcribe'|'antigravity_task'|'command').")
@@ -1595,6 +1608,9 @@ def manage_watch_rules(
             transcribe_language=transcribe_language,
             transcribe_label_style=transcribe_label_style,
             enabled=enabled,
+            cadence=cadence,
+            auto_star=auto_star,
+            conversation_id=conversation_id,
         )
         return {"status": "added", "rule": rule}
     if act == "toggle":
@@ -1605,13 +1621,14 @@ def manage_watch_rules(
         if not rule_id:
             raise ValueError("action='delete' requires `rule_id`.")
         return watcher.delete_rule(rule_id)
-    raise ValueError("action must be 'list', 'add', 'toggle', or 'delete'.")
+    raise ValueError("action must be 'list', 'add', 'toggle', 'delete', or 'delta_probe'.")
 
 
 @mcp.tool(
     title="Manage Recorder Watcher & Poll Changes",
     description=(
-        "Check for newly added, updated, or removed recordings (`action='check_changes'`), run one full "
+        "Run a cheap metadata-signature delta probe (`action='delta_probe'`, Emissary-compatible JSON), "
+        "check for newly added, updated, or removed recordings (`action='check_changes'`), run one full "
         "watch-rule pass (`action='run_once'`, ideal for `/schedule` or cron, supports `dry_run=True`), "
         "or control the live background watcher daemon (`start`, `stop`, `status`, `reset_state`)."
     ),
@@ -1630,10 +1647,16 @@ def manage_recorder_watcher(
     dry_run: bool = False,
     seed_if_empty: bool = False,
 ) -> dict[str, Any]:
-    """Run one-shot change detection / rule evaluation or control the background watcher."""
+    """Run one-shot delta probe / change detection / rule evaluation or control the background watcher."""
     act = action.strip().lower()
     if act == "status":
         return watcher.status()
+    if act == "delta_probe":
+        return watcher.delta_probe(
+            account=account,
+            seed_if_empty=seed_if_empty,
+            update_snapshots=not dry_run,
+        )
     if act == "check_changes":
         return watcher.check_changes(account=account, seed_if_empty=seed_if_empty, update_state=not dry_run)
     if act == "run_once":
@@ -1644,7 +1667,9 @@ def manage_recorder_watcher(
         return watcher.stop()
     if act == "reset_state":
         return watcher.reset_state()
-    raise ValueError("action must be 'status', 'check_changes', 'run_once', 'start', 'stop', or 'reset_state'.")
+    raise ValueError(
+        "action must be 'status', 'delta_probe', 'check_changes', 'run_once', 'start', 'stop', or 'reset_state'."
+    )
 
 
 

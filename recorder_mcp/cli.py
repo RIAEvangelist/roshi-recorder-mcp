@@ -176,6 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrun.add_argument("--account", default=None)
     p_wrun.add_argument("--dry-run", action="store_true")
     p_wrun.add_argument("--seed", action="store_true")
+    p_wprobe = w_sub.add_parser("probe", help="Run cheap metadata-signature delta probe (Emissary-compatible JSON).")
+    p_wprobe.add_argument("--account", default=None)
+    p_wprobe.add_argument("--seed", action="store_true", help="Seed baseline snapshot without emitting changes on first run.")
+    p_wprobe.add_argument("--no-save", action="store_true", help="Do not update saved delta snapshots.")
     p_wdaem = w_sub.add_parser("daemon", help="Run foreground polling loop until Ctrl+C.")
     p_wdaem.add_argument("--account", default=None)
     p_wdaem.add_argument("--interval", type=float, default=30.0)
@@ -430,6 +434,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.w_cmd == "run-once":
             _emit(srv.watcher.run_once(account=args.account, dry_run=args.dry_run, seed_if_empty=args.seed))
             return 0
+        if args.w_cmd == "probe":
+            res = srv.watcher.delta_probe(
+                account=args.account,
+                seed_if_empty=args.seed,
+                update_snapshots=not args.no_save,
+            )
+            _emit(res)
+            return 0 if res.get("status") == "ok" else 1
         if args.w_cmd == "daemon":
             import time
 

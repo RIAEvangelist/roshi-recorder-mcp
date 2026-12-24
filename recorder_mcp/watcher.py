@@ -31,6 +31,18 @@ from .client import RecorderClient
 from .policy import DEFAULT_CONFIG_DIR, PrivacyPolicy
 from .sync import download_single_recording, transcribe_vault_recording
 from .vault import RecordingsVault
+from .watch_delta import (
+    atomic_write_json,
+    build_default_probe_command,
+    compute_delta_hash,
+    default_delta_snapshot_path,
+    diff_delta_snapshots,
+    load_delta_snapshots,
+    maybe_register_emissary_cadence,
+    maybe_star_conversation,
+    save_delta_snapshots,
+    should_unstar_for_rule,
+)
 
 VALID_EVENTS = ("recording_added", "recording_updated", "recording_removed", "transcript_matched")
 VALID_ACTIONS = ("sync", "transcribe", "antigravity_task", "command")
@@ -41,15 +53,7 @@ def _now_iso() -> str:
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-    if os.name != "nt":
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+    atomic_write_json(path, data, indent=2, mode=0o600)
 
 
 def _safe_format(template: str, values: dict[str, str]) -> str:
@@ -76,9 +80,11 @@ class RecorderWatchEngine:
         self.policy = policy
         env_dir = os.environ.get("RECORDER_MCP_CONFIG_DIR")
         base = Path(config_dir) if config_dir else (Path(env_dir) if env_dir else DEFAULT_CONFIG_DIR)
+        self.config_dir = base
         self.rules_path = base / "watch_rules.json"
         self.state_path = base / "watch_state.json"
 
+        self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._poll_interval: float = 30.0
@@ -148,6 +154,9 @@ class RecorderWatchEngine:
         transcribe_language: str | None = None,
         transcribe_label_style: str = "court_standard",
         enabled: bool = True,
+        cadence: bool | dict[str, Any] = False,
+        auto_star: bool = False,
+        conversation_id: str | None = None,
     ) -> dict[str, Any]:
         if action not in VALID_ACTIONS:
             raise ValueError(f"Invalid action {action!r}. Must be one of {VALID_ACTIONS}.")
@@ -162,9 +171,30 @@ class RecorderWatchEngine:
         if action == "antigravity_task" and not task_prompt:
             raise ValueError("action='antigravity_task' requires `task_prompt`.")
 
-        rule = {
+        eff_name = name.strip() or f"watch-{action}"
+        extra_args = ["--account", account.strip()] if account and account.strip() else []
+        cadence_reg = maybe_register_emissary_cadence(
+            cadence,
+            channel="recorder",
+            label="Google Recorder",
+            account=account.strip() if account else "",
+            rule_name=eff_name,
+            default_probe_command=build_default_probe_command("recorder_mcp.cli", extra_args=extra_args),
+        )
+        star_meta: dict[str, Any] = {"enabled": False}
+        if auto_star:
+            s_res = maybe_star_conversation(conversation_id, starred=True)
+            star_meta = {
+                "enabled": True,
+                "conversationId": str(s_res.get("conversation_id") or conversation_id or ""),
+                "status": str(s_res.get("status") or ""),
+                "wasAlreadyStarred": bool(s_res.get("was_already_starred", False)),
+                "autoStarred": bool(s_res.get("changed", False)),
+            }
+
+        rule: dict[str, Any] = {
             "id": f"rule_{uuid.uuid4().hex[:10]}",
-            "name": name.strip() or f"watch-{action}",
+            "name": eff_name,
             "enabled": bool(enabled),
             "event_types": ev_list,
             "action": action,
@@ -188,27 +218,296 @@ class RecorderWatchEngine:
             "transcribe_label_style": transcribe_label_style,
             "created_at": _now_iso(),
         }
-        rules = self._load_rules()
-        rules.append(rule)
-        self._save_rules(rules)
+        if cadence:
+            rule["cadence"] = cadence_reg
+        if auto_star:
+            rule["autoStar"] = star_meta
+        with self._lock:
+            rules = self._load_rules()
+            rules.append(rule)
+            self._save_rules(rules)
         return rule
 
     def toggle_rule(self, rule_id: str, enabled: bool) -> dict[str, Any]:
-        rules = self._load_rules()
-        for r in rules:
-            if r["id"] == rule_id:
-                r["enabled"] = bool(enabled)
-                self._save_rules(rules)
-                return r
-        raise LookupError(f"Watch rule {rule_id!r} not found.")
+        unstar_cid = ""
+        restar_cid = ""
+        matched: dict[str, Any] | None = None
+        with self._lock:
+            rules = self._load_rules()
+            for r in rules:
+                if r.get("id") == rule_id:
+                    r["enabled"] = bool(enabled)
+                    matched = r
+                    if not enabled:
+                        unstar_cid = should_unstar_for_rule(rules, r, id_key="id")
+                    else:
+                        meta = r.get("autoStar") if isinstance(r.get("autoStar"), dict) else {}
+                        if meta.get("enabled") and meta.get("conversationId"):
+                            restar_cid = str(meta["conversationId"])
+                    self._save_rules(rules)
+                    break
+        if matched is None:
+            raise LookupError(f"Watch rule {rule_id!r} not found.")
+        if unstar_cid:
+            maybe_star_conversation(unstar_cid, starred=False)
+            with self._lock:
+                rules = self._load_rules()
+                for r in rules:
+                    if r.get("id") == matched.get("id") and isinstance(r.get("autoStar"), dict):
+                        r["autoStar"]["status"] = "unstarred"
+                        r["autoStar"]["autoStarred"] = False
+                        matched = r
+                        self._save_rules(rules)
+                        break
+        elif restar_cid:
+            s_res = maybe_star_conversation(restar_cid, starred=True)
+            if isinstance(matched.get("autoStar"), dict) and s_res.get("status") == "starred":
+                with self._lock:
+                    rules = self._load_rules()
+                    for r in rules:
+                        if r.get("id") == matched.get("id") and isinstance(r.get("autoStar"), dict):
+                            r["autoStar"]["status"] = "starred"
+                            r["autoStar"]["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
+                            r["autoStar"]["autoStarred"] = bool(s_res.get("changed", False))
+                            matched = r
+                            self._save_rules(rules)
+                            break
+        return matched
 
     def delete_rule(self, rule_id: str) -> dict[str, Any]:
-        rules = self._load_rules()
-        kept = [r for r in rules if r["id"] != rule_id]
-        if len(kept) == len(rules):
-            raise LookupError(f"Watch rule {rule_id!r} not found.")
-        self._save_rules(kept)
-        return {"deleted": rule_id, "remaining": len(kept)}
+        unstar_cid = ""
+        removed: dict[str, Any] | None = None
+        kept: list[dict[str, Any]] = []
+        with self._lock:
+            rules = self._load_rules()
+            for r in rules:
+                if removed is None and r.get("id") == rule_id:
+                    removed = r
+                else:
+                    kept.append(r)
+            if removed is None:
+                raise LookupError(f"Watch rule {rule_id!r} not found.")
+            unstar_cid = should_unstar_for_rule(kept, removed, id_key="id")
+            self._save_rules(kept)
+        unstar_res = maybe_star_conversation(unstar_cid, starred=False) if unstar_cid else None
+        out: dict[str, Any] = {"deleted": rule_id, "remaining": len(kept)}
+        if unstar_res is not None:
+            out["auto_unstar"] = unstar_res
+        return out
+
+    # ------------------------------------------------------------------
+    # Cheap Metadata Signature Delta Probe (Emissary-Compatible)
+    # ------------------------------------------------------------------
+
+    def delta_probe(
+        self,
+        *,
+        account: str | None = None,
+        seed_if_empty: bool = False,
+        update_snapshots: bool = True,
+    ) -> dict[str, Any]:
+        """Run a cheap recording-metadata signature delta probe (zero transcript fetches/syncs).
+
+        Hashes `recording_id + title + duration_seconds + updated/created + labels + share_state`
+        per non-ignored recording, skipping unchanged recordings, preserving prior snapshots on
+        account errors or email mismatches, and returning Emissary-compatible JSON.
+        """
+        t0 = time.monotonic()
+        now = _now_iso()
+        errors: list[dict[str, Any]] = []
+        accounts_checked: list[str] = []
+        checked_items: list[str] = []
+        skipped_items: list[str] = []
+        changed_items: list[str] = []
+        changed_events: list[dict[str, Any]] = []
+        unseen_incoming: list[dict[str, Any]] = []
+        unseen_ids: list[str] = []
+
+        try:
+            accounts_to_check = (
+                [self.client.store.get_account(account)]
+                if account
+                else self.client.store.list_accounts()
+            )
+        except Exception as exc:
+            return {
+                "status": "error",
+                "checked_at": now,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "accounts_checked": [],
+                "checked_items": [],
+                "skipped_items": [],
+                "changed_items": [],
+                "changed_events": [],
+                "unseen_incoming": [],
+                "unseen_ids": [],
+                "any_changed": False,
+                "new_activity": False,
+                "errors": [{"account": account or "", "error": f"{type(exc).__name__}: {str(exc)[:200]}"}],
+            }
+
+        if not accounts_to_check:
+            return {
+                "status": "error",
+                "checked_at": now,
+                "elapsed_seconds": round(time.monotonic() - t0, 3),
+                "accounts_checked": [],
+                "checked_items": [],
+                "skipped_items": [],
+                "changed_items": [],
+                "changed_events": [],
+                "unseen_incoming": [],
+                "unseen_ids": [],
+                "any_changed": False,
+                "new_activity": False,
+                "errors": [{"account": account or "", "error": "No Google Recorder accounts connected."}],
+            }
+
+        from .auth import expected_email_for_profile, is_account_email_mismatch
+
+        for profile in accounts_to_check:
+            if self.policy.is_account_ignored(profile.alias) or self.policy.is_account_ignored(profile.email):
+                continue
+
+            if is_account_email_mismatch(profile, profile.email):
+                expected = expected_email_for_profile(profile)
+                errors.append(
+                    {
+                        "account": profile.alias,
+                        "error": (
+                            f"Account email mismatch: stored session is {profile.email!r}, "
+                            f"expected {expected!r}. Preserving prior snapshot."
+                        ),
+                    }
+                )
+                continue
+
+            try:
+                cloud = self.client.list_recordings(account=profile.alias, fetch_all=True)
+            except Exception as exc:
+                errors.append(
+                    {
+                        "account": profile.alias,
+                        "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                    }
+                )
+                continue
+
+            accounts_checked.append(profile.alias)
+            cur_items: dict[str, dict[str, Any]] = {}
+            for rec in cloud.get("recordings") or []:
+                rid = str(rec.get("recording_id") or "").strip()
+                if not rid:
+                    continue
+                title = str(rec.get("title") or "").strip()
+                labels = sorted(str(x) for x in (rec.get("labels") or []))
+                if self.policy.is_recording_ignored(
+                    account=profile.alias,
+                    recording_id=rid,
+                    title=title,
+                    labels=labels,
+                ):
+                    continue
+                updated_val = str(
+                    rec.get("updated_at") or rec.get("modified_at") or rec.get("created_at") or ""
+                ).strip()
+                sig_meta = {
+                    "recording_id": rid,
+                    "title": title,
+                    "duration_seconds": round(float(rec.get("duration_seconds") or 0.0), 3),
+                    "updated_at": updated_val,
+                    "labels": labels,
+                    "share_state": str(rec.get("share_state") or "private").strip(),
+                }
+                cur_items[rid] = {
+                    "hash": compute_delta_hash(sig_meta),
+                    "title": self.policy.redact_text(title),
+                    "duration_seconds": sig_meta["duration_seconds"],
+                    "updated_at": updated_val,
+                    "labels": labels,
+                    "share_state": sig_meta["share_state"],
+                }
+
+            snap_path = default_delta_snapshot_path(self.config_dir, profile.alias)
+            is_first = not snap_path.is_file()
+            prev_raw = load_delta_snapshots(snap_path)
+            prev_items = prev_raw.get("items") if isinstance(prev_raw.get("items"), dict) else {}
+
+            acct_hash = compute_delta_hash({rid: item["hash"] for rid, item in sorted(cur_items.items())})
+            if is_first and seed_if_empty:
+                for rid in sorted(cur_items.keys()):
+                    item_key = f"{profile.alias}:{rid}"
+                    checked_items.append(item_key)
+                    skipped_items.append(item_key)
+            else:
+                diff = diff_delta_snapshots(prev_items, cur_items)
+                for rid in diff["checked_items"]:
+                    checked_items.append(f"{profile.alias}:{rid}")
+                for rid in diff["skipped_items"]:
+                    skipped_items.append(f"{profile.alias}:{rid}")
+                for kind, rids in (
+                    ("recording_added", diff["added"]),
+                    ("recording_updated", diff["updated"]),
+                    ("recording_removed", diff["removed"]),
+                ):
+                    for rid in rids:
+                        item_key = f"{profile.alias}:{rid}"
+                        changed_items.append(item_key)
+                        meta = cur_items.get(rid) or prev_items.get(rid) or {}
+                        changed_events.append(
+                            {
+                                "event_type": kind,
+                                "account": profile.alias,
+                                "recording_id": rid,
+                                "title": self.policy.redact_text(str(meta.get("title") or "")),
+                                "hash": str(meta.get("hash") or ""),
+                            }
+                        )
+                        if kind in ("recording_added", "recording_updated"):
+                            unseen_ids.append(item_key)
+                            unseen_incoming.append(
+                                {
+                                    "account": profile.alias,
+                                    "recording_id": rid,
+                                    "event_type": kind,
+                                    "title": self.policy.redact_text(str(meta.get("title") or ""))[:220],
+                                    "duration_seconds": meta.get("duration_seconds", 0.0),
+                                    "updated_at": str(meta.get("updated_at") or ""),
+                                    "hash": str(meta.get("hash") or ""),
+                                }
+                            )
+
+            if update_snapshots:
+                save_delta_snapshots(
+                    snap_path,
+                    {
+                        "version": 1,
+                        "account": profile.alias,
+                        "account_hash": acct_hash,
+                        "updated_at": now,
+                        "items": cur_items,
+                    },
+                )
+
+        elapsed = round(time.monotonic() - t0, 3)
+        self._last_poll_at = now
+        any_changed = bool(changed_items)
+        status = "ok" if not errors else ("partial_error" if accounts_checked else "error")
+        return {
+            "status": status,
+            "checked_at": now,
+            "elapsed_seconds": elapsed,
+            "accounts_checked": accounts_checked,
+            "checked_items": checked_items,
+            "skipped_items": skipped_items,
+            "changed_items": changed_items,
+            "changed_events": changed_events,
+            "unseen_incoming": unseen_incoming,
+            "unseen_ids": unseen_ids,
+            "any_changed": any_changed,
+            "new_activity": any_changed,
+            "errors": errors,
+        }
 
     # ------------------------------------------------------------------
     # Diff Detection & Rule Evaluation
