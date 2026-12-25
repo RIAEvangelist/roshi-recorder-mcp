@@ -14,8 +14,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .audio import probe_audio
 from .auth import AccountStore
 from .client import RecorderClient
+from .longform_transcribe import (
+    VALID_RESOURCE_PROFILES,
+    build_bounded_worker_env,
+    check_ram_headroom_and_pace,
+    load_roshi_job_turns,
+    run_longform_streaming_transcription,
+)
 from .policy import PrivacyPolicy
 from .vault import RecordingsVault, sanitize_filename
 
@@ -258,51 +266,7 @@ def download_single_recording(
     }
 
 
-VALID_RESOURCE_PROFILES = ("gentle", "balanced", "max")
-
-
-def _check_ram_headroom_and_pace(resource_profile: str) -> dict[str, Any]:
-    """Enforce RAM headroom guardrails & gentle pacing per Roshi bulk-work policy."""
-    prof = (resource_profile or "balanced").strip().lower()
-    if prof not in VALID_RESOURCE_PROFILES:
-        prof = "balanced"
-    gc.collect()
-    avail_gb: float | None = None
-    pct_used: float | None = None
-    try:
-        if sys.platform == "win32":
-            import ctypes
-
-            class _MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            stat = _MEMORYSTATUSEX()
-            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                avail_gb = round(stat.ullAvailPhys / (1024**3), 2)
-                pct_used = float(stat.dwMemoryLoad)
-    except Exception:
-        pass
-
-    # Backpressure briefly if available RAM drops below 4 GB or usage > 80%
-    paused = False
-    if (avail_gb is not None and avail_gb < 4.0) or (pct_used is not None and pct_used >= 80.0):
-        paused = True
-        gc.collect()
-        time.sleep(1.5 if prof == "gentle" else 0.5)
-    elif prof == "gentle":
-        time.sleep(0.15)
-    return {"resource_profile": prof, "avail_ram_gb": avail_gb, "ram_pct_used": pct_used, "backpressure_paused": paused}
+_check_ram_headroom_and_pace = check_ram_headroom_and_pace
 
 
 def sync_account(
@@ -494,6 +458,7 @@ def sync_account(
                             language=transcribe_language,
                             roster=transcribe_roster,
                             label_style=transcribe_label_style,
+                            resource_profile=resource_profile,
                         )
                         if tres.get("status") == "transcription_mcp_not_installed":
                             errors.append({"recording_id": rid, "stage": "transcribe", **tres})
@@ -649,69 +614,7 @@ def _load_roshi_transcription_job_as_vault_transcript(
 ) -> tuple[dict[str, Any] | None, dict[str, str]]:
     """Convert a completed `roshi-transcription-mcp` job (`turns.json` + `speaker_map.json`)
     into the Recorder vault's normalized transcript dict so FTS5 search & clipping use it."""
-    from .jspb import format_timestamp_ms
-
-    turns_path = job_dir / "turns.json"
-    if not turns_path.exists():
-        return None, {}
-
-    raw_turns = json.loads(turns_path.read_text(encoding="utf-8"))
-    if not isinstance(raw_turns, list) or not raw_turns:
-        return None, {}
-
-    speaker_map_raw: dict[str, Any] = {}
-    smap_path = job_dir / "speaker_map.json"
-    if smap_path.exists():
-        try:
-            loaded = json.loads(smap_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                speaker_map_raw = loaded
-        except Exception:
-            pass
-
-    cluster_to_label: dict[str, str] = {}
-    cluster_to_id: dict[str, int] = {}
-    speakers_out: dict[str, str] = {}
-    for cid, info in speaker_map_raw.items():
-        if not isinstance(info, dict):
-            continue
-        label = str(info.get("name") or info.get("court_label") or cid)
-        cluster_to_label[cid] = label
-
-    turns_out: list[dict[str, Any]] = []
-    word_total = 0
-    for idx, t in enumerate(raw_turns):
-        if not isinstance(t, dict):
-            continue
-        text = str(t.get("text") or "").strip()
-        if not text:
-            continue
-        cid = str(t.get("cluster_id") or "D1")
-        if cid not in cluster_to_id:
-            cluster_to_id[cid] = len(cluster_to_id) + 1
-        sid = cluster_to_id[cid]
-        spk = str(t.get("speaker_override") or cluster_to_label.get(cid) or cid)
-        speakers_out[str(sid)] = spk
-        start_ms = int(round(float(t.get("start", 0.0)) * 1000))
-        end_ms = int(round(float(t.get("end", 0.0)) * 1000))
-        wc = int(t.get("word_count") or len(text.split()))
-        word_total += wc
-        turns_out.append(
-            {
-                "turn_index": idx,
-                "turn_id": str(t.get("turn_id") or f"T{idx + 1:04d}"),
-                "speaker_id": sid,
-                "cluster_id": cid,
-                "speaker": spk,
-                "start_ms": start_ms,
-                "end_ms": end_ms,
-                "start_display": format_timestamp_ms(start_ms),
-                "end_display": format_timestamp_ms(end_ms),
-                "text": text,
-                "uncertain": bool(t.get("uncertain", False)),
-            }
-        )
-
+    turns_out, speakers_out, word_total = load_roshi_job_turns(job_dir)
     if not turns_out:
         return None, speakers_out
 
@@ -746,11 +649,26 @@ def transcribe_vault_recording(
     roster_file: str | None = None,
     label_style: str = "court_standard",
     update_vault_transcript: bool = True,
+    chunk_seconds: float = 900.0,
+    overlap_seconds: float = 0.0,
+    longform_threshold_seconds: float = 1800.0,
+    stream_chunks: bool | None = None,
+    resume: bool = True,
+    resource_profile: str = "balanced",
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Hand off a vaulted audio file to local GPU `roshi-transcription-mcp` with full quality control."""
+    """Hand off a vaulted audio file to local GPU `roshi-transcription-mcp`, auto-streaming long recordings."""
     raw = vault.get_recording_raw(recording_id)
     if not raw:
         raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+    pub = vault._row_to_public(raw)
+    vault.policy.ensure_recording_allowed(
+        account=pub.get("account"),
+        recording_id=pub.get("recording_id"),
+        title=pub.get("title"),
+        labels=pub.get("labels", []) + pub.get("local_tags", []),
+        transcript_text=raw.get("transcript_text", ""),
+    )
     audio_path = raw.get("audio_path", "")
     if not audio_path or not Path(audio_path).exists():
         raise FileNotFoundError(
@@ -767,6 +685,33 @@ def transcribe_vault_recording(
             "recording_id": raw["recording_id"],
             "audio_path": audio_path,
         }
+
+    eff_duration = float(raw.get("duration_seconds") or 0.0)
+    if eff_duration <= 0.0:
+        eff_duration = float(probe_audio(audio_path).get("duration_seconds") or 0.0)
+
+    use_streaming = bool(stream_chunks) if stream_chunks is not None else (eff_duration >= float(longform_threshold_seconds))
+    if use_streaming:
+        return run_longform_streaming_transcription(
+            vault,
+            raw["recording_id"],
+            bridge=bridge,
+            duration_seconds=eff_duration,
+            profile=profile,
+            precision=precision,
+            include_whisper=include_whisper,
+            device=device,
+            language=language,
+            roster=roster,
+            roster_file=roster_file,
+            label_style=label_style,
+            update_vault_transcript=update_vault_transcript,
+            chunk_seconds=chunk_seconds,
+            overlap_seconds=overlap_seconds,
+            resume=resume,
+            resource_profile=resource_profile,
+            progress_callback=progress_callback,
+        )
 
     cmd = list(bridge["command"]) + [
         "transcribe",
@@ -789,10 +734,7 @@ def transcribe_vault_recording(
     for member in roster or []:
         cmd.extend(["--roster", member])
 
-    env = dict(os.environ)
-    if bridge.get("pythonpath"):
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = bridge["pythonpath"] + (os.pathsep + existing_pp if existing_pp else "")
+    env, _ = build_bounded_worker_env(resource_profile, pythonpath=str(bridge.get("pythonpath") or ""))
 
     from .content_tags import clear_transcribing_marker, write_transcribing_marker
 

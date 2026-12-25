@@ -148,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_clip.add_argument("--normalize", action="store_true")
 
     # transcribe
-    p_tx = sub.add_parser("transcribe", help="Hand off a recording to local GPU roshi-transcription-mcp.")
+    p_tx = sub.add_parser("transcribe", help="Hand off a recording to local GPU roshi-transcription-mcp (auto-streams 18+ hr files).")
     p_tx.add_argument("recording_id")
     p_tx.add_argument("--profile", default="dual", choices=["fast", "dual", "court"])
     p_tx.add_argument("--precision", default="auto", choices=["auto", "f32", "bf16", "f16", "q8_0", "q6_k", "q4_k"])
@@ -159,6 +159,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_tx.add_argument("--roster", action="append", default=None)
     p_tx.add_argument("--roster-file", default=None)
     p_tx.add_argument("--no-vault-update", action="store_true")
+    p_tx.add_argument("--chunk-seconds", type=float, default=900.0)
+    p_tx.add_argument("--overlap-seconds", type=float, default=0.0)
+    p_tx.add_argument("--stream-chunks", action="store_true", default=None)
+    p_tx.add_argument("--no-resume", action="store_true")
+    p_tx.add_argument("--resource-profile", default="balanced", choices=["gentle", "balanced", "max"])
+
+    # checkpoint
+    p_ckpt = sub.add_parser("checkpoint", help="Inspect & verify SHA-256 chain for a long-form safe-vault transcription.")
+    p_ckpt.add_argument("recording_id")
+    p_ckpt.add_argument("--no-verify", action="store_true")
 
     # policy (includes CLI-only lock/unlock)
     p_pol = sub.add_parser("policy", help="Inspect or lock/unlock the local privacy policy.")
@@ -409,8 +419,17 @@ def main(argv: list[str] | None = None) -> int:
                 roster_file=args.roster_file,
                 label_style=args.label_style,
                 update_vault_transcript=not args.no_vault_update,
+                chunk_seconds=args.chunk_seconds,
+                overlap_seconds=args.overlap_seconds,
+                stream_chunks=args.stream_chunks,
+                resume=not args.no_resume,
+                resource_profile=args.resource_profile,
             )
         )
+        return 0
+
+    if args.cmd == "checkpoint":
+        _emit(srv.get_transcription_checkpoint(args.recording_id, verify_chain=not args.no_verify))
         return 0
 
     if args.cmd == "policy":

@@ -1271,13 +1271,46 @@ class HostingManager:
                     except OSError:
                         pass
 
+                def _on_tx_progress(evt: dict[str, Any]) -> None:
+                    with self._transcribe_lock:
+                        entry = self._transcribe_jobs.get(rid)
+                        if entry:
+                            c_done = int(evt.get("completed_chunks") or 0)
+                            c_tot = int(evt.get("total_chunks") or 0)
+                            cov = str(evt.get("covered_display") or "")
+                            entry["completed_chunks"] = c_done
+                            entry["total_chunks"] = c_tot
+                            entry["chain_head_sha256"] = str(evt.get("chain_head_sha256") or "")
+                            if c_tot > 0:
+                                entry["stage"] = f"Safe-vault chunk {c_done}/{c_tot} ({cov})"
+
+                tx_kwargs: dict[str, Any] = {
+                    "profile": profile,
+                    "label_style": label_style,
+                    "roster": roster,
+                    "update_vault_transcript": True,
+                }
+                if "chunk_seconds" in body and body["chunk_seconds"] is not None:
+                    tx_kwargs["chunk_seconds"] = float(body["chunk_seconds"])
+                if "overlap_seconds" in body and body["overlap_seconds"] is not None:
+                    tx_kwargs["overlap_seconds"] = float(body["overlap_seconds"])
+                if "stream_chunks" in body and body["stream_chunks"] is not None:
+                    tx_kwargs["stream_chunks"] = bool(body["stream_chunks"])
+                if "resume" in body and body["resume"] is not None:
+                    tx_kwargs["resume"] = bool(body["resume"])
+                if "resource_profile" in body and body["resource_profile"] is not None:
+                    tx_kwargs["resource_profile"] = str(body["resource_profile"])
+                # Pass progress callback only when caller is not invoking a minimal fake mock without **kwargs
+                import inspect as _inspect
+
+                sig = _inspect.signature(transcribe_vault_recording)
+                if "progress_callback" in sig.parameters:
+                    tx_kwargs["progress_callback"] = _on_tx_progress
+
                 res = transcribe_vault_recording(
                     v_local,
                     rid,
-                    profile=profile,
-                    label_style=label_style,
-                    roster=roster,
-                    update_vault_transcript=True,
+                    **tx_kwargs,
                 )
                 try:
                     analyze_recording(

@@ -202,6 +202,74 @@ def extract_clip(
     }
 
 
+def extract_wav_chunk(
+    source_audio: Path | str,
+    output_path: Path | str,
+    *,
+    start_seconds: float,
+    duration_seconds: float,
+    threads: int = 2,
+    sample_rate: int = 16000,
+    timeout_seconds: int = 600,
+) -> dict[str, Any]:
+    """Stream-extract one bounded 16 kHz mono PCM WAV window via FFmpeg without loading full audio into RAM."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError(
+            "FFmpeg is not installed. Install `imageio-ffmpeg` (`pip install imageio-ffmpeg`) "
+            "or system FFmpeg to extract long-form transcription chunks."
+        )
+    src = Path(source_audio)
+    if not src.exists():
+        raise FileNotFoundError(f"Audio file not found: {src}")
+
+    start = max(0.0, float(start_seconds))
+    dur = max(0.25, float(duration_seconds))
+    worker_threads = max(1, min(8, int(threads)))
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".part.wav")
+
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-threads",
+        str(worker_threads),
+        "-ss",
+        f"{start:.3f}",
+        "-i",
+        str(src),
+        "-t",
+        f"{dur:.3f}",
+        "-vn",
+        "-sn",
+        "-dn",
+        "-c:a",
+        "pcm_s16le",
+        "-ar",
+        str(int(sample_rate)),
+        "-ac",
+        "1",
+        str(tmp),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, check=False)
+    if proc.returncode != 0:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"FFmpeg long-form chunk extraction failed: {proc.stderr.strip()}")
+    os.replace(tmp, out)
+    return {
+        "chunk_path": str(out),
+        "start_seconds": round(start, 3),
+        "duration_seconds": round(dur, 3),
+        "size_bytes": out.stat().st_size,
+        "sha256": compute_sha256(out),
+    }
+
+
 def open_in_player(audio_path: Path | str) -> dict[str, Any]:
     """Launch the OS default audio player for `audio_path`."""
     target = Path(audio_path)

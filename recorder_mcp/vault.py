@@ -151,6 +151,45 @@ class RecordingsVault:
                     labels,
                     speakers
                 );
+
+                CREATE TABLE IF NOT EXISTS longform_transcription_jobs (
+                    recording_id TEXT PRIMARY KEY,
+                    audio_sha256 TEXT NOT NULL,
+                    chunk_seconds REAL NOT NULL,
+                    overlap_seconds REAL NOT NULL DEFAULT 0.0,
+                    total_chunks INTEGER NOT NULL,
+                    completed_chunks INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'in_progress',
+                    profile TEXT DEFAULT 'dual',
+                    precision TEXT DEFAULT 'auto',
+                    label_style TEXT DEFAULT 'court_standard',
+                    params_hash TEXT DEFAULT '',
+                    genesis_sha256 TEXT NOT NULL,
+                    chain_head_sha256 TEXT NOT NULL,
+                    last_completed_end_ms INTEGER DEFAULT 0,
+                    jsonl_path TEXT DEFAULT '',
+                    started_at TEXT DEFAULT '',
+                    updated_at TEXT DEFAULT '',
+                    completed_at TEXT DEFAULT '',
+                    error TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS longform_transcription_chunks (
+                    recording_id TEXT NOT NULL,
+                    chunk_index INTEGER NOT NULL,
+                    start_ms INTEGER NOT NULL,
+                    end_ms INTEGER NOT NULL,
+                    audio_chunk_sha256 TEXT NOT NULL,
+                    turns_sha256 TEXT NOT NULL,
+                    prev_chain_sha256 TEXT NOT NULL,
+                    chain_sha256 TEXT NOT NULL,
+                    turn_count INTEGER DEFAULT 0,
+                    word_count INTEGER DEFAULT 0,
+                    turns_json TEXT NOT NULL,
+                    speakers_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT '',
+                    PRIMARY KEY (recording_id, chunk_index)
+                );
                 """
             )
 
@@ -231,13 +270,21 @@ class RecordingsVault:
 
         if audio_path_str and Path(audio_path_str).exists():
             p = Path(audio_path_str)
-            audio_size = p.stat().st_size
-            audio_sha256 = compute_sha256(p)
-            probed = probe_audio(p)
-            if probed.get("creation_time"):
-                ffprobe_ct = str(probed["creation_time"])
-            if duration_seconds <= 0 and probed.get("duration_seconds", 0) > 0:
-                duration_seconds = float(probed["duration_seconds"])
+            cur_size = p.stat().st_size
+            same_cached = (
+                existing
+                and existing.get("audio_path") == audio_path_str
+                and bool(existing.get("audio_sha256"))
+                and int(existing.get("audio_size_bytes") or 0) == cur_size
+            )
+            audio_size = cur_size
+            if not same_cached:
+                audio_sha256 = compute_sha256(p)
+                probed = probe_audio(p)
+                if probed.get("creation_time"):
+                    ffprobe_ct = str(probed["creation_time"])
+                if duration_seconds <= 0 and probed.get("duration_seconds", 0) > 0:
+                    duration_seconds = float(probed["duration_seconds"])
 
         transcript_text = existing["transcript_text"] if existing else ""
         transcript_json_path = existing["transcript_json_path"] if existing else ""
@@ -761,3 +808,175 @@ class RecordingsVault:
             "updated_at": row.get("updated_at", ""),
             "deleted_remotely_at": row.get("deleted_remotely_at", ""),
         }
+
+    # ------------------------------------------------------------------
+    # Long-Form Safe-Vault Checkpoints & Real-Time Streaming Snapshots
+    # ------------------------------------------------------------------
+
+    def flush_live_transcript_snapshot(
+        self,
+        recording_id: str,
+        transcript: dict[str, Any],
+        *,
+        speakers: dict[str, str] | None = None,
+        longform_meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically update live transcript exports, FTS5 search index, and manifest without re-hashing audio."""
+        raw = self.get_recording_raw(recording_id)
+        if not raw:
+            raise LookupError(f"Recording {recording_id!r} not found in local vault.")
+        title = str(raw.get("title") or "Untitled")
+        folder = (
+            Path(str(raw["transcript_dir"]))
+            if raw.get("transcript_dir") and Path(str(raw["transcript_dir"])).exists()
+            else self.recording_folder(str(raw["account"]), str(raw["recording_id"]), title, str(raw.get("created_at") or ""))
+        )
+        clean_transcript = {k: v for k, v in transcript.items() if k != "raw_jspb"}
+        t_json = folder / "transcript.json"
+        tmp_json = folder / "transcript.json.tmp"
+        tmp_json.write_text(json.dumps(clean_transcript, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_json, t_json)
+
+        for ext, fmt_name in ((".txt", "text"), (".md", "markdown"), (".srt", "srt")):
+            target = folder / f"transcript{ext}"
+            tmp_f = folder / f"transcript{ext}.tmp"
+            tmp_f.write_text(format_transcript(clean_transcript, fmt_name, title=title), encoding="utf-8")
+            os.replace(tmp_f, target)
+
+        now = _now_iso()
+        transcript_text = str(clean_transcript.get("text") or clean_transcript.get("plain_text") or "")
+        merged_speakers = speakers if speakers is not None else json.loads(raw.get("speakers_json") or "{}")
+        speakers_json = json.dumps(merged_speakers or {}, ensure_ascii=False)
+
+        raw["transcript_text"] = transcript_text
+        raw["transcript_json_path"] = str(t_json)
+        raw["transcript_dir"] = str(folder)
+        raw["speakers_json"] = speakers_json
+        raw["updated_at"] = now
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE recordings
+                SET transcript_text = ?, transcript_json_path = ?, transcript_dir = ?,
+                    speakers_json = ?, updated_at = ?
+                WHERE recording_id = ?
+                """,
+                (transcript_text, str(t_json), str(folder), speakers_json, now, raw["recording_id"]),
+            )
+            self._sync_fts(conn, raw)
+
+        manifest_path = folder / "manifest.json"
+        manifest_payload: dict[str, Any] = {}
+        if manifest_path.is_file():
+            try:
+                loaded_m = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_m, dict):
+                    manifest_payload = loaded_m
+            except Exception:
+                manifest_payload = {}
+        if not manifest_payload:
+            manifest_payload = {k: v for k, v in raw.items() if k != "transcript_text"}
+        manifest_payload["speakers_json"] = speakers_json
+        manifest_payload["transcript_json_path"] = str(t_json)
+        manifest_payload["updated_at"] = now
+        if longform_meta is not None:
+            manifest_payload["longform_checkpoint"] = longform_meta
+        tmp_m = folder / "manifest.json.tmp"
+        tmp_m.write_text(json.dumps(manifest_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_m, manifest_path)
+        return self._row_to_public(raw)
+
+    def get_longform_job(self, recording_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM longform_transcription_jobs WHERE recording_id = ?",
+                (recording_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_longform_chunks(self, recording_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM longform_transcription_chunks WHERE recording_id = ? ORDER BY chunk_index ASC",
+                (recording_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_longform_job(self, job: dict[str, Any]) -> None:
+        cols = [
+            "recording_id",
+            "audio_sha256",
+            "chunk_seconds",
+            "overlap_seconds",
+            "total_chunks",
+            "completed_chunks",
+            "status",
+            "profile",
+            "precision",
+            "label_style",
+            "params_hash",
+            "genesis_sha256",
+            "chain_head_sha256",
+            "last_completed_end_ms",
+            "jsonl_path",
+            "started_at",
+            "updated_at",
+            "completed_at",
+            "error",
+        ]
+        placeholders = ", ".join("?" for _ in cols)
+        updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c != "recording_id")
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT INTO longform_transcription_jobs ({', '.join(cols)}) VALUES ({placeholders}) "
+                f"ON CONFLICT(recording_id) DO UPDATE SET {updates}",
+                [job[c] for c in cols],
+            )
+
+    def save_longform_chunk_and_advance_job(
+        self,
+        chunk: dict[str, Any],
+        *,
+        completed_chunks: int,
+        chain_head_sha256: str,
+        last_completed_end_ms: int,
+        updated_at: str,
+    ) -> None:
+        cols = [
+            "recording_id",
+            "chunk_index",
+            "start_ms",
+            "end_ms",
+            "audio_chunk_sha256",
+            "turns_sha256",
+            "prev_chain_sha256",
+            "chain_sha256",
+            "turn_count",
+            "word_count",
+            "turns_json",
+            "speakers_json",
+            "created_at",
+        ]
+        placeholders = ", ".join("?" for _ in cols)
+        updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("recording_id", "chunk_index"))
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT INTO longform_transcription_chunks ({', '.join(cols)}) VALUES ({placeholders}) "
+                f"ON CONFLICT(recording_id, chunk_index) DO UPDATE SET {updates}",
+                [chunk[c] for c in cols],
+            )
+            conn.execute(
+                """
+                UPDATE longform_transcription_jobs
+                SET completed_chunks = ?, chain_head_sha256 = ?, last_completed_end_ms = ?,
+                    status = 'in_progress', updated_at = ?, error = ''
+                WHERE recording_id = ?
+                """,
+                (int(completed_chunks), chain_head_sha256, int(last_completed_end_ms), updated_at, chunk["recording_id"]),
+            )
+
+    def reset_longform_job(self, recording_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM longform_transcription_chunks WHERE recording_id = ?", (recording_id,))
+            conn.execute("DELETE FROM longform_transcription_jobs WHERE recording_id = ?", (recording_id,))
