@@ -41,6 +41,7 @@
     </div>
 
     <h2>Quality Parameters</h2>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Quality Parameters">
     <table>
       <thead><tr><th>Parameter</th><th>Options</th><th>Purpose</th></tr></thead>
       <tbody>
@@ -51,6 +52,7 @@
         <tr><td><code>update_vault_transcript</code></td><td><code>True</code> <em>(default)</em></td><td>Backfills the upgraded speaker-diarized turns into SQLite FTS5 while preserving Google's original draft in <code>google_transcript.json</code>.</td></tr>
       </tbody>
     </table>
+    </div>
 
     <h2>Example (MCP &amp; CLI)</h2>
     <pre><code>transcribe_recording(

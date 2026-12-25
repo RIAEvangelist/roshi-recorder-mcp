@@ -29,6 +29,7 @@ def test_site_html_wai_aria_and_skip_links() -> None:
     assert ":focus-visible" in css
     assert ".sr-only" in css
     assert ".site-lang-select" in css
+    assert ".table-wrap" in css
 
     for page in SITE_PAGES:
         html = (site_dir / page).read_text(encoding="utf-8")
@@ -37,6 +38,8 @@ def test_site_html_wai_aria_and_skip_links() -> None:
         assert '<header class="site-header">' in html, page
         assert '<nav class="site-nav" aria-label="Primary">' in html, page
         assert '<main id="main-content" tabindex="-1">' in html, page
+        if "<table" in html:
+            assert 'class="table-wrap"' in html, f"{page} table must be wrapped in .table-wrap"
         for key in (
             "skip_to_content",
             "nav_overview",
