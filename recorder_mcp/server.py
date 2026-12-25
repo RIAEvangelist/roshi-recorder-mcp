@@ -48,6 +48,7 @@ from .hosting import (
     manage_hosting_action,
 )
 from .jspb import AUDIO_TAG_ENUM, format_transcript
+from .longform_transcribe import get_longform_checkpoint_status
 from .policy import PrivacyPolicy
 from .sync import (
     detect_transcription_mcp,
@@ -930,11 +931,10 @@ def import_local_recording(
         "Hand off any vaulted or Google Recorder recording to local GPU `roshi-transcription-mcp` "
         "(NVIDIA Nemotron-3-Diarization + Whisper large-v3 / Parakeet TDT v3 / Nemotron-3.5) with full "
         "quality control (`profile`: 'fast'|'dual'|'court', `precision`: 'auto'|'f32'|'bf16'|'f16'|'q8_0', "
-        "`include_whisper`, `device`, `language`, `roster`, `label_style`). Backfills the higher-accuracy "
-        "diarized turns into the local vault's FTS5 index while preserving Google's original transcript. "
-        "If `roshi-transcription-mcp` is not installed, returns `status='transcription_mcp_not_installed'` "
-        "with `repository_url` (`https://github.com/RIAEvangelist/roshi-transcription-mcp.git`) and "
-        "`agent_instruction` telling the AI to install and set it up first."
+        "`include_whisper`, `device`, `language`, `roster`, `label_style`). For long recordings (30m to 18+ hours, "
+        "or when `stream_chunks=True`), automatically streams bounded WAV chunks (`chunk_seconds=900`), persists each chunk "
+        "immediately into SQLite + `safe_vault_stream.jsonl` + FTS5 with a SHA-256 chain of custody, enforces "
+        "`resource_profile` (`gentle`|`balanced`|`max`) CPU/RAM caps, and resumes safely across interruptions (`resume=True`)."
     ),
     annotations=ToolAnnotations(
         title="Transcribe Recording with Roshi GPU Pipeline",
@@ -956,8 +956,13 @@ def transcribe_recording(
     roster_file: str | None = None,
     label_style: str = "court_standard",
     update_vault_transcript: bool = True,
+    chunk_seconds: float = 900.0,
+    overlap_seconds: float = 0.0,
+    stream_chunks: bool | None = None,
+    resume: bool = True,
+    resource_profile: str = "balanced",
 ) -> dict[str, Any]:
-    """Auto-download if needed and transcribe locally with `roshi-transcription-mcp`."""
+    """Auto-download if needed and transcribe locally with `roshi-transcription-mcp` (long-form checkpointed)."""
     rec, _ = _ensure_local_audio_and_transcript(recording_id, account=account)
     return transcribe_vault_recording(
         vault,
@@ -971,7 +976,35 @@ def transcribe_recording(
         roster_file=roster_file,
         label_style=label_style,
         update_vault_transcript=update_vault_transcript,
+        chunk_seconds=chunk_seconds,
+        overlap_seconds=overlap_seconds,
+        stream_chunks=stream_chunks,
+        resume=resume,
+        resource_profile=resource_profile,
     )
+
+
+@mcp.tool(
+    title="Inspect & Verify Long-Form Transcription Checkpoint",
+    description=(
+        "Inspect live progress, covered hours, and resumability for a long-form (up to 18+ hour) safe-vault "
+        "streaming transcription job, and verify the incremental SHA-256 chain of custody across SQLite chunks "
+        "and `safe_vault_stream.jsonl`."
+    ),
+    annotations=ToolAnnotations(
+        title="Inspect & Verify Long-Form Transcription Checkpoint",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def get_transcription_checkpoint(
+    recording_id: str,
+    verify_chain: bool = True,
+) -> dict[str, Any]:
+    """Return long-form safe-vault checkpoint progress and SHA-256 chain verification."""
+    return get_longform_checkpoint_status(vault, recording_id, verify_chain=verify_chain)
 
 
 # ----------------------------------------------------------------------

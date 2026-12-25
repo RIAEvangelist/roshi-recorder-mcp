@@ -261,6 +261,9 @@ def write_transcribing_marker(
     title: str = "",
     profile: str = "dual",
     stage: str = "transcribing",
+    completed_chunks: int | None = None,
+    total_chunks: int | None = None,
+    covered_display: str = "",
 ) -> Path | None:
     """Write a cross-process `.transcribing.json` marker so any UI/tool sees live progress."""
     if not transcript_dir:
@@ -269,16 +272,36 @@ def write_transcribing_marker(
     if not tdir.is_dir():
         return None
     marker = tdir / TRANSCRIBING_MARKER_FILENAME
-    payload = {
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    now_epoch = time.time()
+    started_at = now_iso
+    started_epoch = now_epoch
+    if marker.is_file():
+        try:
+            prev = json.loads(marker.read_text(encoding="utf-8"))
+            if isinstance(prev, dict) and prev.get("recording_id") == recording_id:
+                started_at = str(prev.get("started_at") or started_at)
+                started_epoch = float(prev.get("started_epoch") or started_epoch)
+        except Exception:
+            pass
+    payload: dict[str, Any] = {
         "recording_id": recording_id,
         "title": title,
         "status": "transcribing",
         "stage": stage,
         "profile": profile,
         "pid": os.getpid(),
-        "started_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "started_epoch": time.time(),
+        "started_at": started_at,
+        "started_epoch": started_epoch,
+        "updated_at": now_iso,
+        "updated_epoch": now_epoch,
     }
+    if completed_chunks is not None:
+        payload["completed_chunks"] = int(completed_chunks)
+    if total_chunks is not None:
+        payload["total_chunks"] = int(total_chunks)
+    if covered_display:
+        payload["covered_display"] = covered_display
     try:
         tmp = marker.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -308,15 +331,17 @@ def read_transcribing_marker(transcript_dir: Path | str | None) -> dict[str, Any
         data = json.loads(marker.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return None
-        age = time.time() - float(data.get("started_epoch") or marker.stat().st_mtime)
-        if age > 7200:
+        now = time.time()
+        last_heartbeat = float(data.get("updated_epoch") or data.get("started_epoch") or marker.stat().st_mtime)
+        if now - last_heartbeat > 7200:
             marker.unlink(missing_ok=True)
             return None
         pid = int(data.get("pid") or 0)
         if pid and pid != os.getpid() and not _pid_is_alive(pid):
             marker.unlink(missing_ok=True)
             return None
-        data["elapsed_seconds"] = max(0, int(age))
+        started = float(data.get("started_epoch") or last_heartbeat)
+        data["elapsed_seconds"] = max(0, int(now - started))
         return data
     except Exception:
         return None
