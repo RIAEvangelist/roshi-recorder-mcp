@@ -251,3 +251,25 @@ MIT — see [LICENSE](./LICENSE).
   }
   ```
 - **Official MCP Registry / GitHub MCP Registry / PyPI:** `io.github.RIAEvangelist/roshi-recorder-mcp` (`pip install roshi-recorder-mcp`)
+
+---
+
+## Accessibility & Internationalization (WAI-ARIA 1.2 + 10 Locales)
+
+The documentation site and local status/intranet UI ([`site/app.js`](site/app.js), [`recorder_mcp/hosting.py`](recorder_mcp/hosting.py), [`recorder_mcp/lan_share.py`](recorder_mcp/lan_share.py)) provide accessible, localized interfaces:
+
+- **WAI-ARIA 1.2 & Keyboard Ergonomics:** Semantic landmarks, skip-to-content navigation, accessible labels/status announcements, responsive mobile layouts, and keyboard focus management.
+- **10 Languages with RTL Support (`Intl.Locale`):** Browser auto-detection and switcher support for `en`, `es`, `fr`, `de`, `pt`, `ar` (RTL `dir="rtl"`), `zh`, `ja`, `hi`, `vi`.
+
+---
+
+## The Wizard Nexus & Roshi Ecosystem
+
+**Roshi's Recorder MCP** (`v0.3.3`) is built by **RIAEvangelist (Roshi)** as part of **The Wizard Nexus (TWiN)** local-first audio vault, litigation-evidence, and AI workflow ecosystem:
+
+- **The Wizard Nexus:** [https://thewizardnexus.com/](https://thewizardnexus.com/) | **Technology & Architecture:** [https://thewizardnexus.com/technology.html](https://thewizardnexus.com/technology.html)
+- **Roshi MCP Environment & Storefront:** [https://roshi.thewizardnexus.com/](https://roshi.thewizardnexus.com/)
+- **Companion TWiN Platforms:** **Redress** ([https://redress.thewizardnexus.com/](https://redress.thewizardnexus.com/)) | **Sentinel** ([https://sentinel.thewizardnexus.com/](https://sentinel.thewizardnexus.com/)) | **PreCrisis** ([https://precrisis.ai/](https://precrisis.ai/))
+- **Documentation Site:** [https://riaevangelist.github.io/roshi-recorder-mcp/](https://riaevangelist.github.io/roshi-recorder-mcp/)
+
+**Licensing:** MIT License; see [LICENSE](LICENSE). Commercial storefront and ecosystem information: [https://roshi.thewizardnexus.com/](https://roshi.thewizardnexus.com/).
