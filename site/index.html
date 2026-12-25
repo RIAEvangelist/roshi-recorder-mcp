@@ -7,26 +7,27 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to content</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="site-brand" href="index.html">
-        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <img src="assets/logo.png" alt="" width="40" height="40">
         <span><strong>Roshi's Recorder MCP</strong><small>Google Recorder + SHA-256 Local Vault</small></span>
       </a>
       <nav class="site-nav" aria-label="Primary">
-        <a href="index.html" aria-current="page">Overview</a>
-        <a href="capabilities.html">Capabilities</a>
-        <a href="workflows.html">Watch &amp; Workflows</a>
-        <a href="transcription.html">GPU Transcription</a>
-        <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">30 Tools</a>
-        <a href="cli.html">CLI &amp; Setup</a>
+        <a href="index.html" aria-current="page" data-i18n="nav_overview">Overview</a>
+        <a href="capabilities.html" data-i18n="nav_capabilities">Capabilities</a>
+        <a href="workflows.html" data-i18n="nav_workflows">Watch &amp; Workflows</a>
+        <a href="transcription.html" data-i18n="nav_transcription">GPU Transcription</a>
+        <a href="privacy.html" data-i18n="nav_privacy">Privacy &amp; Vault</a>
+        <a href="tools.html" data-i18n="nav_tools">30 Tools</a>
+        <a href="cli.html" data-i18n="nav_cli">CLI &amp; Setup</a>
         <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <section class="hero">
       <img class="hero-banner" src="assets/roshi-recorder-mcp-header.png" alt="Roshi's Recorder MCP Hero Banner">
       <div class="hero-body">
@@ -82,25 +83,25 @@
 
     <section id="quick-install">
       <h2>Quick Install</h2>
-      <div class="tabs" role="tablist">
-        <button class="tab-btn" role="tab" aria-selected="true" data-install-tab="antigravity">Antigravity</button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-install-tab="uvx">Claude / Cursor / uvx</button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-install-tab="codex">OpenAI Codex</button>
+      <div class="tabs" role="tablist" aria-label="Quick install clients">
+        <button id="install-tab-antigravity" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="install-panel-antigravity" tabindex="0" data-install-tab="antigravity">Antigravity</button>
+        <button id="install-tab-uvx" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="install-panel-uvx" tabindex="-1" data-install-tab="uvx">Claude / Cursor / uvx</button>
+        <button id="install-tab-codex" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="install-panel-codex" tabindex="-1" data-install-tab="codex">OpenAI Codex</button>
       </div>
-      <div class="code-box" data-install-panel="antigravity">
-        <button class="copy-btn" data-copy-target="#cmd-agy">Copy</button>
+      <div id="install-panel-antigravity" class="code-box" role="tabpanel" aria-labelledby="install-tab-antigravity" tabindex="0" data-install-panel="antigravity">
+        <button type="button" class="copy-btn" data-copy-target="#cmd-agy">Copy</button>
         <pre><code id="cmd-agy">agy plugin install RIAEvangelist/roshi-recorder-mcp</code></pre>
       </div>
-      <div class="code-box" data-install-panel="uvx" hidden>
-        <button class="copy-btn" data-copy-target="#cmd-uvx">Copy</button>
+      <div id="install-panel-uvx" class="code-box" role="tabpanel" aria-labelledby="install-tab-uvx" tabindex="-1" data-install-panel="uvx" hidden>
+        <button type="button" class="copy-btn" data-copy-target="#cmd-uvx">Copy</button>
         <pre><code id="cmd-uvx">{
   "mcpServers": {
     "roshi-recorder-mcp": { "command": "uvx", "args": ["roshi-recorder-mcp"] }
   }
 }</code></pre>
       </div>
-      <div class="code-box" data-install-panel="codex" hidden>
-        <button class="copy-btn" data-copy-target="#cmd-codex">Copy</button>
+      <div id="install-panel-codex" class="code-box" role="tabpanel" aria-labelledby="install-tab-codex" tabindex="-1" data-install-panel="codex" hidden>
+        <button type="button" class="copy-btn" data-copy-target="#cmd-codex">Copy</button>
         <pre><code id="cmd-codex">[mcp_servers.roshi-recorder-mcp]
 command = "uvx"
 args = ["roshi-recorder-mcp"]</code></pre>

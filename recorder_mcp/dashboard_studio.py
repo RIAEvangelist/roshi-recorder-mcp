@@ -94,6 +94,25 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
       outline: 2px solid var(--cyan);
       outline-offset: 2px;
     }
+    .skip-link {
+      position: absolute;
+      top: -64px;
+      inset-inline-start: 14px;
+      z-index: 950;
+      padding: 7px 14px;
+      border-radius: 8px;
+      background: var(--gold);
+      color: #060d18;
+      font-weight: 700;
+      font-size: 0.85rem;
+      text-decoration: none;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+      transition: top 120ms ease;
+    }
+    .skip-link:focus, .skip-link:focus-visible {
+      top: 10px;
+      text-decoration: none;
+    }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
     }
@@ -2262,6 +2281,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
   </style>
 </head>
 <body class="vault-workspace-mode">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <button type="button" id="immersive-exit-pill" class="immersive-exit-pill" onclick="toggleImmersiveMode()" title="Exit Immersive Fullscreen (Esc or F)">✕ Exit Fullscreen (Esc)</button>
 
   <!-- Floating Glass Highlight-to-Listen Popover (Concept B) -->
@@ -2449,7 +2469,7 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div id="resizer-left" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Vault panel" tabindex="0" title="Drag to resize Vault panel (double-click to reset)"></div>
 
         <!-- Center Audio + Follow-Along Transcript Hero Stage -->
-        <main class="studio-pane" aria-label="Recording playback and transcript editor">
+        <main id="main-content" tabindex="-1" class="studio-pane" aria-label="Recording playback and transcript editor">
           <div id="studio-empty" class="studio-empty">
             <img src="/assets/logo.png" alt="" style="width:56px; height:56px; opacity:0.6; margin-bottom:10px;" onerror="this.style.display='none'">
             <div style="font-size:1.05rem; font-weight:700; color:var(--gold); margin-bottom:6px;">Select a Recording from Your Vault</div>
@@ -3067,6 +3087,32 @@ _DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
     // =========================================================================
     // Core State & Auth Helpers
     // =========================================================================
+    function syncStudioDocumentLocale() {
+      const root = document.documentElement;
+      if (!root) return;
+      let lang = '';
+      try {
+        const q = new URLSearchParams(window.location.search || '').get('lang') || '';
+        if (q.trim()) lang = q.trim();
+      } catch {}
+      if (!lang && Array.isArray(navigator.languages) && navigator.languages.length) {
+        lang = String(navigator.languages[0] || '');
+      }
+      if (!lang && navigator.language) lang = String(navigator.language);
+      let base = 'en';
+      if (lang) {
+        try {
+          base = (typeof Intl !== 'undefined' && Intl.Locale)
+            ? (new Intl.Locale(lang).language || 'en')
+            : lang.toLowerCase().split(/[-_]/)[0];
+        } catch {
+          base = lang.toLowerCase().split(/[-_]/)[0] || 'en';
+        }
+      }
+      root.setAttribute('lang', base || 'en');
+      root.setAttribute('dir', base === 'ar' ? 'rtl' : 'ltr');
+    }
+    syncStudioDocumentLocale();
     let currentState = null;
     let vaultData = null;
     let selectedAccountFilter = '';

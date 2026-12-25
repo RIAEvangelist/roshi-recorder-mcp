@@ -7,26 +7,27 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to content</a>
   <header class="site-header">
     <div class="header-inner">
       <a class="site-brand" href="index.html">
-        <img src="assets/logo.png" alt="Roshi's Recorder MCP logo" width="40" height="40">
+        <img src="assets/logo.png" alt="" width="40" height="40">
         <span><strong>Roshi's Recorder MCP</strong><small>Local GPU Transcription Bridge</small></span>
       </a>
       <nav class="site-nav" aria-label="Primary">
-        <a href="index.html">Overview</a>
-        <a href="capabilities.html">Capabilities</a>
-        <a href="workflows.html">Watch &amp; Workflows</a>
-        <a href="transcription.html" aria-current="page">GPU Transcription</a>
-        <a href="privacy.html">Privacy &amp; Vault</a>
-        <a href="tools.html">30 Tools</a>
-        <a href="cli.html">CLI &amp; Setup</a>
+        <a href="index.html" data-i18n="nav_overview">Overview</a>
+        <a href="capabilities.html" data-i18n="nav_capabilities">Capabilities</a>
+        <a href="workflows.html" data-i18n="nav_workflows">Watch &amp; Workflows</a>
+        <a href="transcription.html" aria-current="page" data-i18n="nav_transcription">GPU Transcription</a>
+        <a href="privacy.html" data-i18n="nav_privacy">Privacy &amp; Vault</a>
+        <a href="tools.html" data-i18n="nav_tools">30 Tools</a>
+        <a href="cli.html" data-i18n="nav_cli">CLI &amp; Setup</a>
         <a href="https://github.com/RIAEvangelist/roshi-recorder-mcp" target="_blank" rel="noreferrer">GitHub &nearr;</a>
       </nav>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <span class="eyebrow">GPU Transcription &amp; Contextual Speaker AI &middot; v0.3.2</span>
     <h1>Local GPU Transcription &amp; Contextual Speaker Inference</h1>
     <p class="lead">
